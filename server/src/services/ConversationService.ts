@@ -81,8 +81,8 @@ async function searchIds(q: string): Promise<string[]> {
     FROM conversation c
     LEFT JOIN message m ON m.conversation_id = c.id
     LEFT JOIN person p ON p.id = c.person_id
-    WHERE to_tsvector('english', c.subject || ' ' || coalesce(m.text, '')) @@ websearch_to_tsquery('english', ${q})
-       OR c.subject ILIKE ${like}
+    WHERE to_tsvector('english', coalesce(c.title, '') || ' ' || c.subject || ' ' || coalesce(m.text, '')) @@ websearch_to_tsquery('english', ${q})
+       OR c.subject ILIKE ${like} OR c.title ILIKE ${like}
        OR (m.direction = 'INBOUND' AND (m.from_email ILIKE ${like} OR m.from_name ILIKE ${like}))
        OR (m.direction = 'OUTBOUND' AND array_to_string(m.to_emails || m.cc_emails || m.bcc_emails, ' ') ILIKE ${like})  -- our own address never matches
        OR (m.direction = 'INBOUND' AND array_to_string(m.cc_emails, ' ') ILIKE ${like})
@@ -132,15 +132,25 @@ export async function summary(mailbox?: string) {
   return { open: n(ConversationStatus.OPEN), waiting: n(ConversationStatus.WAITING), closed: n(ConversationStatus.CLOSED), unread };
 }
 
+/** The mailbox Compose sends from when none is picked: the `inbox.defaultFrom` setting. */
+export async function composeDefaultMailbox(): Promise<Mailbox> {
+  const key = await getSetting('inbox.defaultFrom');
+  return isMailboxKey(key) ? mailboxByKey(key) : defaultMailbox();
+}
+
 /** Mailboxes for the Inbox UI (filter + Compose From), with open counts. */
 export async function listMailboxes() {
-  const open = await prisma.conversation.groupBy({
-    by: ['mailbox'],
-    where: { status: ConversationStatus.OPEN },
-    _count: { _all: true },
-  });
+  const [open, composeDefault] = await Promise.all([
+    prisma.conversation.groupBy({
+      by: ['mailbox'],
+      where: { status: ConversationStatus.OPEN },
+      _count: { _all: true },
+    }),
+    composeDefaultMailbox(),
+  ]);
   return mailboxes().map(({ key, address, name, personal }) => ({
     key, address, name, personal,
+    isDefault: key === composeDefault.key,
     open: open.find((g) => g.mailbox === key)?._count._all ?? 0,
   }));
 }
@@ -165,7 +175,7 @@ export async function getConversation(id: string, markRead = true) {
             where: { id: { not: id } },
             orderBy: { lastMessageAt: 'desc' },
             take: 10,
-            select: { id: true, subject: true, status: true, lastMessageAt: true },
+            select: { id: true, subject: true, title: true, status: true, lastMessageAt: true },
           },
         },
       },
@@ -183,6 +193,17 @@ export async function setStatus(id: string, status: ConversationStatus) {
   const conv = await prisma.conversation.findUnique({ where: { id } });
   if (!conv) throw new ConversationError('Conversation not found', 404);
   return prisma.conversation.update({ where: { id }, data: { status } });
+}
+
+const MAX_TITLE = 200;
+
+/** Renames a conversation in the Inbox. Empty clears it (the subject shows again). Email subjects are untouched. */
+export async function setTitle(id: string, rawTitle: string | null) {
+  const title = (rawTitle ?? '').replace(/\s+/g, ' ').trim();
+  if (title.length > MAX_TITLE) throw new ConversationError(`Title must be ${MAX_TITLE} characters or fewer`);
+  const conv = await prisma.conversation.findUnique({ where: { id }, select: { id: true } });
+  if (!conv) throw new ConversationError('Conversation not found', 404);
+  return prisma.conversation.update({ where: { id }, data: { title: title || null } });
 }
 
 // ─── Sending ──────────────────────────────────────────────────────────────────
@@ -388,7 +409,7 @@ export async function compose(input: ComposeInput) {
   if (input.groupId && !(await groupExists(input.groupId))) throw new ConversationError('Group not found');
   await assertNotSuppressed(recipients);
 
-  const mailbox = input.from ? mailboxByKey(input.from) : defaultMailbox();
+  const mailbox = input.from ? mailboxByKey(input.from) : await composeDefaultMailbox();
   const [person] = await upsertRecipients(recipients, input.name?.trim() || undefined);
   const conv = await prisma.conversation.create({
     data: {

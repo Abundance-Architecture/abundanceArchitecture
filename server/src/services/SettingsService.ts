@@ -50,6 +50,9 @@ export async function updateSetting(key: string, rawValue: unknown, adminId?: st
   if (def.maxLength && value.length > def.maxLength) {
     throw new SettingError(`${def.label} must be ${def.maxLength} characters or fewer`);
   }
+  if (def.type === 'select' && value && !def.options?.some((o) => o.value === value)) {
+    throw new SettingError(`${def.label}: not one of the choices`);
+  }
   if (def.type === 'number' && value && !Number.isFinite(Number(value))) {
     throw new SettingError(`${def.label} must be a number`);
   }

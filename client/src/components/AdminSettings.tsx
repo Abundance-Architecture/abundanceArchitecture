@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import AdminEmail from './AdminEmail';
 
-type SettingType = 'text' | 'multiline' | 'number';
+type SettingType = 'text' | 'multiline' | 'number' | 'select';
 
 interface Setting {
   key: string;
@@ -15,6 +15,8 @@ interface Setting {
   envFallback?: string;
   placeholder?: string;
   maxLength?: number;
+  options?: { value: string; label: string }[];
+  default: string | null;
   updatedAt: string | null;
 }
 
@@ -98,7 +100,13 @@ function SettingField({ setting, onSaved }: { setting: Setting; onSaved: (s: Set
     <div style={styles.field}>
       <label style={styles.label}>{setting.label}</label>
       <p style={styles.help}>{setting.help}</p>
-      {setting.type === 'multiline'
+      {setting.type === 'select' ? (
+        // '' = not saved: the default applies (shown as the first choice's label)
+        <select value={value} onChange={(e) => { setValue(e.target.value); setStatus(null); }} style={styles.input}>
+          <option value="">Default ({setting.options?.find((o) => o.value === setting.default)?.label ?? 'none'})</option>
+          {setting.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      ) : setting.type === 'multiline'
         ? <textarea rows={4} {...inputProps} style={{ ...styles.input, resize: 'vertical' }} />
         : <input type={setting.type === 'number' ? 'number' : 'text'} {...inputProps} />}
       <div style={styles.fieldFooter}>

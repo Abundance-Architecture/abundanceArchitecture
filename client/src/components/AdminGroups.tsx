@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import AddressListInput from './AddressListInput';
+import { conversationTitle } from '../conversationTitle';
 
 interface GroupSummary {
   id: string;
@@ -16,7 +17,7 @@ interface GroupDetail {
   description: string | null;
   createdAt: string;
   members: { id: string; name: string | null; email: string; addedAt: string }[];
-  conversations: { id: string; subject: string; status: 'OPEN' | 'WAITING' | 'CLOSED'; lastMessageAt: string; mailbox: string }[];
+  conversations: { id: string; subject: string; title: string | null; status: 'OPEN' | 'WAITING' | 'CLOSED'; lastMessageAt: string; mailbox: string }[];
 }
 
 /** Ad hoc groups of People (e.g. design collaborators). "Email this group" opens Compose with the members. */
@@ -199,7 +200,7 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
               {selected.conversations.length === 0 && <p style={styles.muted}>None yet. Conversations started with “Email this group” are filed here.</p>}
               {selected.conversations.map((c) => (
                 <div key={c.id} style={styles.row}>
-                  <span style={{ flex: 1, minWidth: 0 }}>{c.subject}</span>
+                  <span style={{ flex: 1, minWidth: 0 }}>{conversationTitle(c)}</span>
                   <span style={styles.muted}>{c.status.toLowerCase()} · {c.mailbox}@ · {new Date(c.lastMessageAt).toLocaleDateString()}</span>
                 </div>
               ))}

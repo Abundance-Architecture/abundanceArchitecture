@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { apiFetch } from '../api';
 import NewsletterInvite from './NewsletterInvite';
 import AddressListInput from './AddressListInput';
+import { conversationTitle } from '../conversationTitle';
 
 type Status = 'OPEN' | 'WAITING' | 'CLOSED';
 type Filter = 'open' | 'waiting' | 'closed' | 'all';
@@ -10,11 +11,12 @@ type Channel = 'CONTACT_FORM' | 'EMAIL' | 'NEWSLETTER_REPLY' | 'COMPOSED';
 
 interface Summary { open: number; waiting: number; closed: number; unread: number }
 
-interface Mailbox { key: string; address: string; name: string; personal: boolean; open: number }
+interface Mailbox { key: string; address: string; name: string; personal: boolean; isDefault: boolean; open: number }
 
 interface ListItem {
   id: string;
   subject: string;
+  title: string | null;
   status: Status;
   channel: Channel;
   mailbox: string;
@@ -47,6 +49,7 @@ interface Message {
 interface Detail {
   id: string;
   subject: string;
+  title: string | null;
   status: Status;
   channel: Channel;
   mailbox: string;
@@ -64,7 +67,7 @@ interface Detail {
     createdAt: string;
     newsletter: { active: boolean; confirmedAt: string | null; unsubscribedAt: string | null } | null;
     listSubscriptions: { active: boolean; confirmedAt: string | null; unsubscribedAt: string | null; list: { name: string } }[];
-    conversations: { id: string; subject: string; status: Status; lastMessageAt: string }[];
+    conversations: { id: string; subject: string; title: string | null; status: Status; lastMessageAt: string }[];
   } | null;
 }
 
@@ -210,13 +213,13 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
             <button key={c.id} onClick={() => { setSelectedId(c.id); setComposing(false); }}
               style={{ ...styles.item, ...(selectedId === c.id ? styles.itemActive : {}) }}>
               <div style={styles.itemTop}>
-                <span style={{ ...styles.itemName, fontWeight: c.unread ? 700 : 500 }}>
+                <span style={{ ...styles.itemName, fontWeight: c.unread ? 700 : 600 }}>
                   {c.unread && <span style={styles.dot} />}
-                  {c.person?.name || c.person?.email || c.last?.fromEmail || 'Unknown'}
+                  {conversationTitle(c)}
                 </span>
                 <span style={styles.itemTime}>{ago(c.lastMessageAt)}</span>
               </div>
-              <div style={{ ...styles.itemSubject, fontWeight: c.unread ? 600 : 400 }}>{c.subject}</div>
+              <div style={styles.itemSubject}>{c.person?.name || c.person?.email || c.last?.fromEmail || 'Unknown'}</div>
               <div style={styles.itemSnippet}>
                 {c.last?.direction === 'OUTBOUND' && <span style={{ color: '#2d4a2d' }}>You: </span>}
                 {c.last?.text}
@@ -234,7 +237,7 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
 
         <div style={styles.threadPane}>
           {composing ? (
-            <Compose mailboxes={mailboxes} initialFrom={mailbox} initialGroupId={composeGroupId} onCancel={() => setComposing(false)}
+            <Compose mailboxes={mailboxes} initialGroupId={composeGroupId} onCancel={() => setComposing(false)}
               onSent={async (id) => { setComposing(false); setFilter('waiting'); await afterChange(id); }} />
           ) : selectedId ? (
             <Thread key={selectedId} id={selectedId} onChanged={() => afterChange()} showSidebar={showSidebar}
@@ -246,6 +249,56 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
 
         {showSidebar && <div id="inbox-sidebar" style={styles.sidebar} />}
       </div>
+    </div>
+  );
+}
+
+/** Conversation name, click to rename. Clearing it shows the email subject again. */
+function EditableTitle({ detail, onSave }: { detail: Detail; onSave: (title: string) => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const shown = conversationTitle(detail);
+
+  function start() {
+    setValue(detail.title ?? shown);
+    setError(null);
+    setEditing(true);
+  }
+
+  async function save() {
+    try {
+      await onSave(value.trim() === conversationTitle({ subject: detail.subject }) ? '' : value);
+      setEditing(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Save failed');
+    }
+  }
+
+  if (editing) {
+    return (
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <input autoFocus value={value} maxLength={200} onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') save(); if (e.key === 'Escape') setEditing(false); }}
+            placeholder={conversationTitle({ subject: detail.subject })}
+            style={{ ...styles.input, fontSize: '0.95rem', fontWeight: 600, flex: 1 }} />
+          <button onClick={save} style={styles.btnSm}>Save</button>
+          <button onClick={() => setEditing(false)} style={styles.btnSm}>Cancel</button>
+        </div>
+        <span style={{ fontSize: '0.75rem', color: error ? '#b22' : '#999' }}>
+          {error ?? 'Only renames it here; emails keep their subject. Clear it to show the subject again.'}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <h3 style={{ ...styles.threadSubject, cursor: 'pointer' }} onClick={start} title="Rename this conversation">
+        {shown} <span style={{ fontSize: '0.75rem', color: '#aaa', fontWeight: 400 }}>✎</span>
+      </h3>
+      {detail.title && <div style={{ fontSize: '0.75rem', color: '#999' }}>Subject: {detail.subject}</div>}
     </div>
   );
 }
@@ -312,6 +365,14 @@ function Thread({ id, onChanged, showSidebar, mailboxes }: {
     onChanged();
   }
 
+  async function saveTitle(title: string) {
+    const updated = await apiFetch<{ title: string | null }>(`/api/inbox/conversations/${id}`, {
+      method: 'PATCH', body: JSON.stringify({ title }),
+    });
+    setDetail((d) => (d ? { ...d, title: updated.title } : d));
+    onChanged();
+  }
+
   if (!detail) return <p style={styles.empty}>Loading…</p>;
 
   const fromAddress = mailboxes.find((m) => m.key === detail.mailbox)?.address ?? `${detail.mailbox}@`;
@@ -320,7 +381,7 @@ function Thread({ id, onChanged, showSidebar, mailboxes }: {
     <div style={styles.thread}>
       <div style={styles.threadHeader}>
         <div style={{ minWidth: 0 }}>
-          <h3 style={styles.threadSubject}>{detail.subject}</h3>
+          <EditableTitle detail={detail} onSave={saveTitle} />
           <div style={styles.threadMeta}>
             <StatusBadge status={detail.status} /> <span>{CHANNEL_LABEL[detail.channel]}</span>
             {mailboxes.length > 1 && <span style={styles.mailboxBadge}>{fromAddress}</span>}
@@ -452,7 +513,7 @@ function PersonSidebar({ person, onChanged }: { person: NonNullable<Detail['pers
         <div style={styles.sideTitle}>Other conversations</div>
         {person.conversations.map((c) => (
           <div key={c.id} style={{ fontSize: '0.82rem', marginBottom: 4 }}>
-            <StatusBadge status={c.status} /> {c.subject}
+            <StatusBadge status={c.status} /> {conversationTitle(c)}
           </div>
         ))}
       </div>
@@ -469,10 +530,12 @@ function SidebarPortal({ slot, children }: { slot: HTMLElement; children: React.
 interface GroupSummary { id: string; name: string; memberCount: number }
 interface GroupDetail { id: string; name: string; members: { id: string; name: string | null; email: string }[] }
 
-function Compose({ mailboxes, initialFrom, initialGroupId, onCancel, onSent }: {
-  mailboxes: Mailbox[]; initialFrom: string; initialGroupId: string | null; onCancel: () => void; onSent: (id: string) => void;
+function Compose({ mailboxes, initialGroupId, onCancel, onSent }: {
+  mailboxes: Mailbox[]; initialGroupId: string | null; onCancel: () => void; onSent: (id: string) => void;
 }) {
-  const [from, setFrom] = useState(initialFrom || mailboxes[0]?.key || '');
+  // Always start from the Default From setting (not the Inbox's mailbox filter), so the sender is predictable
+  const defaultBox = mailboxes.find((m) => m.isDefault) ?? mailboxes[0];
+  const [from, setFrom] = useState(defaultBox?.key ?? '');
   const [to, setTo] = useState<string[]>([]);
   const [cc, setCc] = useState<string[]>([]);
   const [bcc, setBcc] = useState<string[]>([]);
@@ -526,12 +589,20 @@ function Compose({ mailboxes, initialFrom, initialGroupId, onCancel, onSent }: {
     <div style={{ ...styles.thread, padding: '1rem 1.1rem', gap: 8, overflowY: 'auto' }}>
       <h3 style={styles.threadSubject}>New email</h3>
       {mailboxes.length > 1 && (
-        <label style={styles.composeRow}>
-          <span style={styles.composeLabel}>From</span>
-          <select value={from} onChange={(e) => setFrom(e.target.value)} style={{ ...styles.input, flex: 1 }}>
-            {mailboxes.map((m) => <option key={m.key} value={m.key}>{m.name} &lt;{m.address}&gt;</option>)}
-          </select>
-        </label>
+        <>
+          <label style={styles.composeRow}>
+            <span style={styles.composeLabel}>From</span>
+            <select value={from} onChange={(e) => setFrom(e.target.value)}
+              style={{ ...styles.input, flex: 1, ...(from !== defaultBox?.key ? styles.fromWarn : {}) }}>
+              {mailboxes.map((m) => <option key={m.key} value={m.key}>{m.name} &lt;{m.address}&gt;{m.isDefault ? ' (default)' : ''}</option>)}
+            </select>
+          </label>
+          {from !== defaultBox?.key && sender && (
+            <div style={styles.fromWarnNote}>
+              Sending as <strong>{sender.address}</strong>, not your default ({defaultBox?.address}).
+            </div>
+          )}
+        </>
       )}
       {groups.length > 0 && (
         <div style={styles.composeRow}>
@@ -588,6 +659,8 @@ const styles: Record<string, React.CSSProperties> = {
   select: { border: '1px solid #ddd', borderRadius: 4, padding: '0.4rem 0.5rem', fontSize: '0.85rem', fontFamily: 'inherit', background: 'white' },
   composeRow: { display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', color: '#555' },
   composeLabel: { width: 34, flexShrink: 0, fontSize: '0.8rem', color: '#777' },
+  fromWarn: { borderColor: '#d9a441', background: '#fdf6e7' },
+  fromWarnNote: { fontSize: '0.78rem', color: '#8a5a00', background: '#fdf6e7', border: '1px solid #f0dcae', borderRadius: 4, padding: '0.35rem 0.6rem', marginLeft: 42 },
   groupBadge: { borderRadius: 3, fontSize: '0.66rem', fontWeight: 600, padding: '1px 6px', background: '#f3ecf8', color: '#5b3a7a' },
   linkBtn: { background: 'transparent', border: 'none', color: '#2d4a2d', fontSize: '0.78rem', cursor: 'pointer', padding: '0 4px', textDecoration: 'underline' },
   mailboxBadge: { borderRadius: 3, fontSize: '0.66rem', fontWeight: 600, padding: '1px 6px', background: '#eef0f4', color: '#4a5568' },

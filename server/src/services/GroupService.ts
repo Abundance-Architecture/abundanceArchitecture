@@ -32,7 +32,7 @@ export async function getGroup(id: string) {
       conversations: {
         orderBy: { lastMessageAt: 'desc' },
         take: 50,
-        select: { id: true, subject: true, status: true, lastMessageAt: true, mailbox: true },
+        select: { id: true, subject: true, title: true, status: true, lastMessageAt: true, mailbox: true },
       },
     },
   });

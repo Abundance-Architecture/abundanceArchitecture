@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import NewsletterInvite from './NewsletterInvite';
+import { conversationTitle } from '../conversationTitle';
 
 interface Newsletter {
   active: boolean;
@@ -45,6 +46,7 @@ interface Person {
 interface ConversationSummary {
   id: string;
   subject: string;
+  title: string | null;
   status: 'OPEN' | 'WAITING' | 'CLOSED';
   channel: string;
   lastMessageAt: string;
@@ -250,7 +252,7 @@ export default function AdminPeople() {
                 <h4 style={styles.sectionTitle}>Conversations ({selected.conversations.length})</h4>
                 {selected.conversations.map((c) => (
                   <div key={c.id} style={styles.msgItem}>
-                    <div style={styles.msgSubject}>{c.subject}</div>
+                    <div style={styles.msgSubject}>{conversationTitle(c)}</div>
                     <div style={styles.msgDate}>
                       {c.status.toLowerCase()} · last activity {new Date(c.lastMessageAt).toLocaleDateString()} · open it in Inbox
                     </div>

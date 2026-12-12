@@ -40,7 +40,7 @@ router.get('/:id', async (req: Request<{ id: string }>, res: Response) => {
       },
       conversations: {
         orderBy: { lastMessageAt: 'desc' },
-        select: { id: true, subject: true, status: true, channel: true, lastMessageAt: true },
+        select: { id: true, subject: true, title: true, status: true, channel: true, lastMessageAt: true },
       },
       listSubscriptions: {
         select: { active: true, confirmedAt: true, unsubscribedAt: true, list: { select: { key: true, name: true } } },

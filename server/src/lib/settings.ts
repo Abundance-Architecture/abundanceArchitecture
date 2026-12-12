@@ -5,7 +5,11 @@
 //
 // Resolution order for a value: saved in DB → env var fallback (if defined) → default.
 
-export type SettingType = 'text' | 'multiline' | 'number';
+import { brand } from './brand';
+
+export type SettingType = 'text' | 'multiline' | 'number' | 'select';
+
+export interface SettingOption { value: string; label: string }
 
 export interface SettingDefinition {
   key: string;
@@ -17,9 +21,19 @@ export interface SettingDefinition {
   envFallback?: string;  // legacy/bootstrap env var, used only when nothing is saved
   placeholder?: string;
   maxLength?: number;
+  options?: readonly SettingOption[]; // type 'select' only
 }
 
 export const SETTINGS = [
+  {
+    key: 'inbox.defaultFrom',
+    group: 'Inbox',
+    label: 'Default From address',
+    help: 'The mailbox new emails are sent from unless you pick another in Compose. Replies always go out from the mailbox the conversation lives in.',
+    type: 'select',
+    default: brand.mailboxes[0].key,
+    options: brand.mailboxes.map((m) => ({ value: m.key, label: `${m.name} <${m.key}@${brand.domain}>` })),
+  },
   {
     key: 'newsletter.postalAddress',
     group: 'Newsletter',

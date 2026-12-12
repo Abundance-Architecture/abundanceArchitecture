@@ -21,6 +21,17 @@ Also on the table (not scheduled): whether the three message tables can be conso
 
 ## Part 1: Default From + conversation titles
 
+**Status (2026-12-12): built on `feat/email-v2`, service checks pass locally, awaiting staging.** Also drops the
+legacy `contact_message` table (migration `20261212222242_conversation_title_drop_contact_message`). Compose
+now always starts from the default (no longer from the Inbox's mailbox filter). After deploy, Karl sets
+Settings → Inbox → Default From address = karl@. New setting type `select` in `lib/settings.ts`.
+
+**Message model (Karl, 2026-12-12):** one message = one sender, one or more recipients, both directions.
+`message` already stores it that way (`to_emails` / `cc_emails` / `bcc_emails` on one row); a shared send is one
+`outbound_email` row with `other_recipients`. Newsletters are the deliberate exception: each subscriber gets
+their own copy (own unsubscribe link and `reply+n-` address), so one issue = N sends. Per-recipient delivery
+status for shared sends is a possible later `message_recipient` table; decide with the mailbox design talk.
+
 **Default From.** Compose today defaults to the first mailbox (`hello@`) (`client/src/components/AdminInbox.tsx`,
 `useState(initialFrom || mailboxes[0]?.key)`), which is how mail went out from `hello@` instead of `karl@`.
 - New setting `inbox.defaultFrom` (mailbox key; Karl sets `karl`). Compose and "Email this group" use it

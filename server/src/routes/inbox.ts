@@ -64,13 +64,27 @@ router.post('/conversations/:id/reply', wrap<{ id: string }>(async (req, res) =>
   }));
 }));
 
+// Body: { status } and/or { title } (title null or "" clears it)
 router.patch('/conversations/:id', wrap<{ id: string }>(async (req, res) => {
-  const status = (req.body as { status?: unknown } | undefined)?.status;
-  if (typeof status !== 'string' || !STATUSES.includes(status)) {
+  const b = (req.body ?? {}) as { status?: unknown; title?: unknown };
+  const hasStatus = b.status !== undefined;
+  const hasTitle = b.title !== undefined;
+  if (!hasStatus && !hasTitle) {
+    res.status(400).json({ error: 'Nothing to update' });
+    return;
+  }
+  if (hasStatus && (typeof b.status !== 'string' || !STATUSES.includes(b.status))) {
     res.status(400).json({ error: 'Invalid status' });
     return;
   }
-  res.json(await ConversationService.setStatus(req.params.id, status as ConversationStatus));
+  if (hasTitle && b.title !== null && typeof b.title !== 'string') {
+    res.status(400).json({ error: 'Title must be text' });
+    return;
+  }
+  let updated;
+  if (hasTitle) updated = await ConversationService.setTitle(req.params.id, b.title as string | null);
+  if (hasStatus) updated = await ConversationService.setStatus(req.params.id, b.status as ConversationStatus);
+  res.json(updated);
 }));
 
 export default router;
