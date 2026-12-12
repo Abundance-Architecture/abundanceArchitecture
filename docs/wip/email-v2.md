@@ -4,6 +4,37 @@
 tested on Railway `staging` (repointed from the paused site draft) before prod. Reference implementation for
 HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guide current.*
 
+## Resume here (end of 2026-12-12)
+
+**Where we are:** part 1 is built and pushed on `feat/email-v2` (commit `cbcc3b7`). Docs PR #32 (shared docs to
+`main`) is open, not merged; `feat/email-v2` is branched from it, so it contains #32's commits.
+
+**Staging, in progress (Karl was deploying when we stopped):**
+- ☑ Staging DB reset to a copy of prod (2026-12-12): row counts and the 13 migrations matched; local dump deleted.
+  Recipe below
+- ◐ Karl: staging service branch → `feat/email-v2`, delete `SITE_MODE`; deploy started. **First thing: check the
+  deploy finished and the migration `20261212222242_…` applied** (`railway logs --environment staging`)
+- ☐ Karl: remove staging's `abundancearchitecture-staging.up.railway.app` domain (bypasses Cloudflare), keep
+  `draft.abundancearchitecture.world`, confirm the Cloudflare admin-IP rule covers the `draft.` host
+- Keep `EMAIL_MODE=redirect` on staging (it holds real subscriber data); it redirects to Karl
+
+**Next, in order:**
+1. Karl tests part 1 on staging: Settings → Inbox → Default From = karl@; Compose From + amber warning; rename a
+   conversation (list, search, People page); reply and confirm the subject is unchanged
+2. Open the PR `feat/email-v2` → `main` (merge #32 first, or let this PR carry it), deploy prod, set Default From
+   on prod. Prod migration drops `contact_message` (irreversible; data already in conversations)
+3. **Talk with Karl about the multi-mailbox DB design before building part 2** (include per-recipient delivery
+   status, see "Message model" under Part 1)
+4. Optional: rename the staging host `draft.` → `staging.abundancearchitecture.world`
+
+**Copying prod → staging DB (worked 2026-12-12):** use the Bash tool (PowerShell redirection re-encodes files),
+`railway ssh -p 319798ac-73b1-49c4-ac01-5616ef705d98 -e <env> -s Postgres -- '<command>'`. Pass the remote command
+as ONE quoted string: Railway joins the args and the remote shell re-parses them, so `sh -c '…'` loses its
+arguments. Output is byte-clean (no CRs) and stdin is forwarded. Steps: `pg_dump -U $PGUSER -d $PGDATABASE
+--no-owner --no-privileges` from production into a scratchpad file; pipe `DROP SCHEMA public CASCADE; CREATE SCHEMA
+public;` + the dump into `psql -U $PGUSER -d $PGDATABASE -v ON_ERROR_STOP=1 -q` on staging; compare row counts;
+delete the local dump (it holds personal data). Never print dump contents.
+
 **Why now:** conversations are moving to the knowledge commons, but email connections and the newsletter stay
 core to AA. Karl wants the email side solid soon.
 

@@ -49,8 +49,9 @@ post-incident review Karl wants to do.
 - **Email v2 (decided 2026-12-12, NEXT):** spec `docs/wip/email-v2.md`. Email + newsletter stay core to AA
   while conversations move to the knowledge commons. Five parts, one PR each, each on Railway `staging` before
   prod: default From + conversation titles → inbound routing (Worker passes all mail, mailboxes in DB,
-  Unrouted/Spam) → HTML display + rich compose → attachments in/out → AI spam screening. Branch off `main`.
-  Karl wants to discuss the multi-mailbox DB design before part 2 is built
+  Unrouted/Spam) → HTML display + rich compose → attachments in/out → AI spam screening. Branch `feat/email-v2`.
+  Karl wants to discuss the multi-mailbox DB design before part 2 is built. **Part 1 built 2026-12-12; staging
+  DB reset to a prod copy and Karl was deploying the branch to staging. Start from "Resume here" in the wip file**
 - **Site draft (PAUSED 2026-12-12):** the concept will change a lot now that conversations move to the
   knowledge commons. Code and its docs (`docs/wip/site-draft.md`, `docs/wip/site-draft/`, `content/`) stay on
   branch `feat/site-draft` only; never merge it. Staging no longer needs to serve the draft (Karl: review link
