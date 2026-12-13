@@ -304,6 +304,8 @@ export async function markSpam(id: string, wholeDomain: boolean, adminId?: strin
     throw new ConversationError(`${domain} is used by millions of people, so it can’t be blocked as a whole. Block just this sender instead.`);
   }
   const rule = await SenderRuleService.setRule(SenderRuleKind.BLOCK, sender.fromEmail, wholeDomain, adminId);
+  // An earlier "Not spam" on this exact address would otherwise beat the new domain block
+  if (wholeDomain) await SenderRuleService.removeAllow(sender.fromEmail);
   await prisma.conversation.update({
     where: { id },
     data: {

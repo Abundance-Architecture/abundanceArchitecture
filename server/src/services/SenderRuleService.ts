@@ -57,6 +57,13 @@ export async function setRule(kind: SenderRuleKind, fromEmail: string, wholeDoma
   });
 }
 
+/** Drops an ALLOW rule on this exact address, if any */
+export async function removeAllow(fromEmail: string) {
+  await prisma.senderRule.deleteMany({
+    where: { siteKey: brand.siteKey, kind: SenderRuleKind.ALLOW, pattern: fromEmail.trim().toLowerCase() },
+  });
+}
+
 export async function list() {
   return prisma.senderRule.findMany({ where: { siteKey: brand.siteKey }, orderBy: { createdAt: 'desc' } });
 }
