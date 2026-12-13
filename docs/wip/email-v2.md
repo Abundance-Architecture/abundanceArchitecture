@@ -21,10 +21,10 @@ HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guid
 - Keep `EMAIL_MODE=redirect` on staging (it holds real subscriber data); it redirects to Karl
 
 **Next, in order:**
-1. Karl tests part 1 on staging: Settings → Inbox → Default From = karl@; Compose From + amber warning; rename a
-   conversation (list, search, People page); reply and confirm the subject is unchanged
-2. Open the PR `feat/email-v2` → `main` (merge #32 first, or let this PR carry it), deploy prod, set Default From
-   on prod. Prod migration drops `contact_message` (irreversible; data already in conversations)
+1. ☑ Karl tested part 1 + the 2026-12-13 additions on staging: all good (2026-12-13)
+2. ◐ PR `feat/email-v2` → `main` opened 2026-12-13 (carries docs PR #32). After Karl merges: check the prod deploy
+   + both migrations, Karl sets Default From = karl@ on prod. Prod migration drops `contact_message`: checked
+   2026-12-13 that all 4 legacy rows exist as CONTACT_FORM conversations
 3. **Talk with Karl about the multi-mailbox DB design before building part 2** (include per-recipient delivery
    status, see "Message model" under Part 1)
 4. Optional: rename the staging host `draft.` → `staging.abundancearchitecture.world`
