@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import AddressListInput from './AddressListInput';
+import { conversationTitle } from '../conversationTitle';
 
 interface GroupSummary {
   id: string;
@@ -16,7 +17,7 @@ interface GroupDetail {
   description: string | null;
   createdAt: string;
   members: { id: string; name: string | null; email: string; addedAt: string }[];
-  conversations: { id: string; subject: string; status: 'OPEN' | 'WAITING' | 'CLOSED'; lastMessageAt: string; mailbox: string }[];
+  conversations: { id: string; subject: string; title: string | null; status: 'OPEN' | 'WAITING' | 'CLOSED'; lastMessageAt: string; mailbox: string }[];
 }
 
 /** Ad hoc groups of People (e.g. design collaborators). "Email this group" opens Compose with the members. */
@@ -102,7 +103,7 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
   if (loading) return <p style={{ color: '#888' }}>Loading…</p>;
 
   return (
-    <div>
+    <div style={styles.wrap}>
       <div style={styles.toolbar}>
         <h2 style={styles.heading}>Groups <span style={styles.count}>{groups.length}</span></h2>
         <button onClick={() => { setCreating(true); setSelected(null); setForm({ name: '', description: '' }); }} style={styles.btnPrimary}>
@@ -117,8 +118,9 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
             <p style={styles.muted}>No groups yet. A group is a named set of people you email together, e.g. “Site design collaborators”.</p>
           )}
           {groups.map((g) => (
-            <div key={g.id} onClick={() => select(g.id)}
-              style={{ ...styles.card, ...(selected?.id === g.id ? styles.cardActive : {}) }}>
+            <div key={g.id} role="button" tabIndex={0} onClick={() => select(g.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(g.id); } }}
+              className={`aa-pick${selected?.id === g.id ? ' is-selected' : ''}`} style={styles.card}>
               <div style={styles.cardName}>{g.name}</div>
               {g.description && <div style={styles.cardDesc}>{g.description}</div>}
               <div style={styles.cardMeta}>
@@ -199,7 +201,7 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
               {selected.conversations.length === 0 && <p style={styles.muted}>None yet. Conversations started with “Email this group” are filed here.</p>}
               {selected.conversations.map((c) => (
                 <div key={c.id} style={styles.row}>
-                  <span style={{ flex: 1, minWidth: 0 }}>{c.subject}</span>
+                  <span style={{ flex: 1, minWidth: 0 }}>{conversationTitle(c)}</span>
                   <span style={styles.muted}>{c.status.toLowerCase()} · {c.mailbox}@ · {new Date(c.lastMessageAt).toLocaleDateString()}</span>
                 </div>
               ))}
@@ -212,18 +214,19 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  toolbar: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' },
+  // Fixed-height page (like the Inbox) so the list and the detail pane scroll on their own
+  wrap: { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 4rem)' },
+  toolbar: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem', flexShrink: 0 },
   heading: { fontSize: '1.1rem', fontWeight: 600 },
   count: { fontSize: '0.85rem', fontWeight: 400, color: '#888', marginLeft: 6 },
   error: { color: '#b22', fontSize: '0.85rem', marginBottom: '0.75rem' },
-  layout: { display: 'flex', gap: '1.25rem', alignItems: 'flex-start' },
-  list: { width: 320, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 8 },
+  layout: { display: 'flex', gap: '1.25rem', alignItems: 'flex-start', flex: 1, minHeight: 0 },
+  list: { width: 320, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 8, maxHeight: '100%', overflowY: 'auto', paddingRight: 4 },
   card: { background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '0.85rem 1rem', cursor: 'pointer' },
-  cardActive: { borderColor: '#2d4a2d', boxShadow: '0 0 0 1px #2d4a2d' },
   cardName: { fontWeight: 500, fontSize: '0.9rem', marginBottom: 2 },
   cardDesc: { fontSize: '0.8rem', color: '#666', marginBottom: 4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' },
   cardMeta: { fontSize: '0.72rem', color: '#999' },
-  detail: { flex: 1, background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '1.25rem', minWidth: 0 },
+  detail: { flex: 1, background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '1.25rem', minWidth: 0, maxHeight: '100%', overflowY: 'auto' },
   detailHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: '0.5rem' },
   detailName: { fontSize: '1rem', fontWeight: 600, margin: 0 },
   desc: { fontSize: '0.85rem', color: '#555', marginTop: 4, whiteSpace: 'pre-wrap' },

@@ -319,7 +319,7 @@ const styles: Record<string, React.CSSProperties> = {
   warn: { background: '#fdf3e0', color: '#6b4a00', border: '1px solid #f0dfb8', borderRadius: 4, padding: '0.55rem 0.8rem', fontSize: '0.82rem', margin: '0 0 0.75rem' },
   input: { border: '1px solid #ddd', borderRadius: 4, padding: '0.45rem 0.65rem', fontSize: '0.85rem', fontFamily: 'inherit' },
   tableWrap: { background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, overflowX: 'auto' },
-  dropActive: { borderColor: '#2d4a2d', boxShadow: '0 0 0 2px #cfe0cf' },
+  dropActive: { border: '1px solid #2d4a2d', boxShadow: '0 0 0 2px #cfe0cf' }, // full shorthand: see AdminInbox tabActive
   table: { width: '100%', borderCollapse: 'collapse', fontSize: '0.86rem' },
   th: { textAlign: 'left', padding: '0.6rem 0.85rem', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#888', borderBottom: '1px solid #eee' },
   td: { padding: '0.6rem 0.85rem', borderBottom: '1px solid #f3f3f3' },

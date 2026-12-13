@@ -93,6 +93,9 @@ export async function send(input: SendInput): Promise<OutboundEmail> {
     personId: input.personId ?? null,
     newsletterIssueId: input.newsletterIssueId ?? null,
     conversationId: input.conversationId ?? null,
+    // Kept so the admin can see exactly what was sent (People → Emails sent)
+    html: input.html,
+    text: input.text,
   };
 
   // Any suppressed recipient blocks a shared send; callers check first and tell the admin which one
@@ -302,11 +305,23 @@ export async function listOutbound(limit = 100, cursor?: string) {
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    omit: { html: true, text: true }, // bodies only on the single-email view
     include: { person: { select: { id: true, name: true } } },
   });
   const hasMore = rows.length > limit;
   const items = hasMore ? rows.slice(0, limit) : rows;
   return { items, nextCursor: hasMore ? items[items.length - 1].id : null };
+}
+
+/** One sent email with its content, for the admin viewer. Newsletter copies show the issue instead (see route). */
+export async function getOutbound(id: string) {
+  return prisma.outboundEmail.findUnique({
+    where: { id },
+    include: {
+      person: { select: { id: true, name: true, email: true } },
+      newsletterIssue: { select: { id: true, subject: true } },
+    },
+  });
 }
 
 export async function listSuppressions() {

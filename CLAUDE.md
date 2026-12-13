@@ -39,10 +39,38 @@ HealthUnveiled.world — together the Future of Abundance (FoA) suite.
   `Conversation.mailbox`. Worker deployed with `APP_LOCAL_PARTS = "hello,karl"`. Adding a mailbox = brand.ts +
   signature setting + Worker var, deploying the app before the Worker
 
+**URGENT, in flight: Railway security incident (2026-10-21).** Railway disclosed that customer environment
+variables were decrypted; every secret in every Railway project is presumed exposed. Contained 2026-10-22
+(outside credentials revoked, databases made private, admin panels locked to Karl's IP); rotation and deploys wait
+on Railway builds, then an After Action Review. Start from "Resume here" in `docs/wip/railway-incident-2026-10.md`, which also holds the
+post-incident review Karl wants to do.
+
 **In flight:**
-- Groups + CC/BCC (2026-10-12, `feat/groups-cc`): spec `docs/wip/email-groups.md`. Multi-recipient
+- **Email v2 (decided 2026-12-12, NEXT):** spec `docs/wip/email-v2.md`. Email + newsletter stay core to AA
+  while conversations move to the knowledge commons. Five parts, one PR each, each on Railway `staging` before
+  prod: default From + conversation titles → inbound routing (Worker passes all mail, mailboxes in DB,
+  Unrouted/Spam) → HTML display + rich compose → attachments in/out → AI spam screening. Branch `feat/email-v2`.
+  Karl wants to discuss the multi-mailbox DB design before part 2 is built. **Part 1 (+ People view of
+  conversations/emails, selection style, phone format) passed staging 2026-12-13; PR to main open. Start from
+  "Resume here" in the wip file**
+- **Site draft (PAUSED 2026-12-12):** the concept will change a lot now that conversations move to the
+  knowledge commons. Code and its docs (`docs/wip/site-draft.md`, `docs/wip/site-draft/`, `content/`) stay on
+  branch `feat/site-draft` only; never merge it. Staging no longer needs to serve the draft (Karl: review link
+  can go dark); it will be repointed to the email v2 branch
+- **Knowledge commons concept demo (started 2026-10-20):** from the `incoming/` briefs (now in
+  `docs/wip/knowledge-commons/`). The commons is a separate repo (`kjzimmer/knowledgeCommons`, local clone next to
+  this one) and Railway project (`knowledgeCommons`, service `livingSystems`). Live Holon (ask mode) + UX with
+  labelled sample data; AA consumes it only via its public interface. Deployed and live (Holon answering) on
+  2026-10-20; AA staging uses it for Learn, citations and a sample facilitated question. Commons work continues
+  in the commons repo (its `CLAUDE.md` + `docs/STATUS.md`); AA's side: `docs/wip/knowledge-commons.md`.
+  The participation demo planned 2026-10-21 ("Next on AA" in that wip file) is superseded: conversations will
+  mostly live in the commons, and the AA draft that hosted the demo is paused
+- Groups + CC/BCC (PR #30, deployed 2026-10-13): spec `docs/wip/email-groups.md`. Multi-recipient
   conversations with reply-all, saved Groups (admin → Groups), "Email this group", conversations filed under
-  their group. Built + smoke-tested locally; needs PR, deploy (migration only, no Worker change), prod test
+  their group. Awaiting Karl's prod test (group email from karl@ → member reply-all → reply from Inbox)
+- **Raw forward fixed 2026-12-12:** the Worker's `+aa-raw` backup forward had been failing silently (destination
+  not verified in Cloudflare), so mail to non-app addresses was lost. Karl verified the destination; `karl@` and
+  `knowledgeScout@` tested OK. Alerting on forward failure is part of email v2
 - **Roadmap:** `docs/wip/conversations-roadmap.md`: direction (conversations → actionable projects) and
   build-ready sketches for attachments, images, per-person share links, Projects + AI synthesis, notes/labels,
   accounts, etc. Start future work from there

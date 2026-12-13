@@ -17,6 +17,11 @@ already does well; Gmail stays the escape hatch through the raw `+aa-raw` copies
 **Design rule for everything below:** every new artifact (message, attachment, note, doc) should link to a
 Conversation, Group or Person, so it can be found and synthesized later.
 
+**Email v2 (decided 2026-12-12):** conversations are moving to the knowledge commons; email + newsletter stay
+core to AA. Default From, conversation titles, inbound routing (all mail to the app, mailboxes in DB,
+Unrouted/Spam), HTML display + rich compose (item 7), attachments (items 2–3), AI spam screening.
+Spec: `email-v2.md`. Items 2, 3 and 7 below are superseded by it.
+
 ## Suggested order (for the site-draft review)
 
 1. Resend plan upgrade + quota visibility (before heavy group use)

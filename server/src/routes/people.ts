@@ -3,6 +3,7 @@ import prisma from '../db';
 import { requireAdmin } from '../middleware/auth';
 import * as SubscriberService from '../services/SubscriberService';
 import * as PersonService from '../services/PersonService';
+import { formatPhone } from '../lib/phone';
 
 const router = Router();
 
@@ -40,7 +41,7 @@ router.get('/:id', async (req: Request<{ id: string }>, res: Response) => {
       },
       conversations: {
         orderBy: { lastMessageAt: 'desc' },
-        select: { id: true, subject: true, status: true, channel: true, lastMessageAt: true },
+        select: { id: true, subject: true, title: true, status: true, channel: true, lastMessageAt: true },
       },
       listSubscriptions: {
         select: { active: true, confirmedAt: true, unsubscribedAt: true, list: { select: { key: true, name: true } } },
@@ -70,7 +71,7 @@ router.patch('/:id', async (req: Request<{ id: string }>, res: Response) => {
       where: { id: req.params.id },
       data: {
         ...(name !== undefined && { name }),
-        ...(phone !== undefined && { phone }),
+        ...(phone !== undefined && { phone: formatPhone(phone) }),
         ...(notes !== undefined && { notes }),
         ...(tags !== undefined && { tags }),
       },

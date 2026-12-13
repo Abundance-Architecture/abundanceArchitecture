@@ -127,7 +127,7 @@ const styles: Record<string, React.CSSProperties> = {
   heading: { fontSize: '1.1rem', fontWeight: 600 },
   pills: { display: 'flex', gap: 4 },
   pill: { background: 'white', border: '1px solid #ddd', borderRadius: 4, padding: '0.3rem 0.75rem', fontSize: '0.8rem', cursor: 'pointer' },
-  pillActive: { background: '#2d4a2d', color: 'white', borderColor: '#2d4a2d' },
+  pillActive: { background: '#2d4a2d', color: 'white', border: '1px solid #2d4a2d' }, // full shorthand: see AdminInbox tabActive
   notice: { background: '#fff8e1', border: '1px solid #ffe082', borderRadius: 6, padding: '1rem 1.25rem', fontSize: '0.88rem', color: '#5a4500', marginBottom: '1.5rem' },
   statGrid: { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '1rem', marginBottom: '1.5rem' },
   statCard: { background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '1.25rem', textAlign: 'center' },

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import AdminEmail from './AdminEmail';
 
-type SettingType = 'text' | 'multiline' | 'number';
+type SettingType = 'text' | 'multiline' | 'number' | 'select';
 
 interface Setting {
   key: string;
@@ -15,6 +15,8 @@ interface Setting {
   envFallback?: string;
   placeholder?: string;
   maxLength?: number;
+  options?: { value: string; label: string }[];
+  default: string | null;
   updatedAt: string | null;
 }
 
@@ -98,7 +100,13 @@ function SettingField({ setting, onSaved }: { setting: Setting; onSaved: (s: Set
     <div style={styles.field}>
       <label style={styles.label}>{setting.label}</label>
       <p style={styles.help}>{setting.help}</p>
-      {setting.type === 'multiline'
+      {setting.type === 'select' ? (
+        // '' = not saved: the default applies (shown as the first choice's label)
+        <select value={value} onChange={(e) => { setValue(e.target.value); setStatus(null); }} style={styles.input}>
+          <option value="">Default ({setting.options?.find((o) => o.value === setting.default)?.label ?? 'none'})</option>
+          {setting.options?.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+        </select>
+      ) : setting.type === 'multiline'
         ? <textarea rows={4} {...inputProps} style={{ ...styles.input, resize: 'vertical' }} />
         : <input type={setting.type === 'number' ? 'number' : 'text'} {...inputProps} />}
       <div style={styles.fieldFooter}>
@@ -121,7 +129,7 @@ const styles: Record<string, React.CSSProperties> = {
   heading: { fontSize: '1.1rem', fontWeight: 600, margin: 0 },
   tabs: { display: 'flex', gap: 4, borderBottom: '1px solid #e5e5e5', marginBottom: '1.25rem' },
   tab: { background: 'transparent', border: 'none', borderBottom: '2px solid transparent', padding: '0.5rem 0.9rem', fontSize: '0.85rem', color: '#777', cursor: 'pointer', marginBottom: -1 },
-  tabActive: { color: '#1a1917', borderBottomColor: '#2d4a2d', fontWeight: 500 },
+  tabActive: { color: '#1a1917', borderBottom: '2px solid #2d4a2d', fontWeight: 500 }, // full shorthand: see AdminInbox
   card: { background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '1.1rem 1.25rem' },
   groupTitle: { fontSize: '0.8rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#888', margin: '0 0 0.9rem' },
   field: { display: 'flex', flexDirection: 'column', gap: 6 },
