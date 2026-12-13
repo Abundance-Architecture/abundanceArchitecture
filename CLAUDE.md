@@ -51,8 +51,8 @@ post-incident review Karl wants to do.
   prod: default From + conversation titles → inbound routing (Worker passes all mail, mailboxes in DB,
   Unrouted/Spam) → HTML display + rich compose → attachments in/out → AI spam screening. Branch `feat/email-v2`.
   Karl wants to discuss the multi-mailbox DB design before part 2 is built. **Part 1 (+ People view of
-  conversations/emails, selection style, phone format) passed staging 2026-12-13; PR to main open. Start from
-  "Resume here" in the wip file**
+  conversations/emails, selection style, phone format) SHIPPED to prod 2026-12-13 (PR #33). Next: the
+  multi-mailbox design talk, then part 2 on `feat/email-v2-part2`. Start from "Resume here" in the wip file**
 - **Site draft (PAUSED 2026-12-12):** the concept will change a lot now that conversations move to the
   knowledge commons. Code and its docs (`docs/wip/site-draft.md`, `docs/wip/site-draft/`, `content/`) stay on
   branch `feat/site-draft` only; never merge it. Staging no longer needs to serve the draft (Karl: review link
