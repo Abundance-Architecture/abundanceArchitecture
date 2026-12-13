@@ -75,7 +75,44 @@ export default function AdminMailboxes() {
       ) : (
         <div><button onClick={() => setAdding(true)} style={styles.btnPrimary}>Add mailbox</button></div>
       )}
+      <SenderRules />
     </div>
+  );
+}
+
+interface SenderRule { id: string; kind: 'ALLOW' | 'BLOCK'; pattern: string; createdAt: string }
+
+/** The allow/block list built by Not spam / Mark as spam in the Inbox. Removing a rule doesn't move any mail. */
+function SenderRules() {
+  const [rules, setRules] = useState<SenderRule[] | null>(null);
+
+  useEffect(() => { apiFetch<SenderRule[]>('/api/inbox/sender-rules').then(setRules).catch(() => setRules([])); }, []);
+
+  async function remove(id: string) {
+    await apiFetch(`/api/inbox/sender-rules/${id}`, { method: 'DELETE' });
+    setRules((r) => r?.filter((x) => x.id !== id) ?? null);
+  }
+
+  return (
+    <section style={styles.card}>
+      <h3 style={styles.groupTitle}>Blocked and allowed senders</h3>
+      <span style={styles.help}>
+        Added by Mark as spam and Not spam in the Inbox. New mail from a blocked sender goes to Spam; an allowed
+        address is never blocked, even inside a blocked domain. Removing a rule doesn’t move mail already filed.
+      </span>
+      {rules === null ? <span style={styles.help}>Loading…</span>
+        : rules.length === 0 ? <span style={styles.help}>None yet.</span>
+        : rules.map((r) => (
+          <div key={r.id} style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: '0.85rem' }}>
+            <span style={{ ...styles.ruleKind, ...(r.kind === 'BLOCK' ? styles.ruleBlock : styles.ruleAllow) }}>
+              {r.kind === 'BLOCK' ? 'Blocked' : 'Allowed'}
+            </span>
+            <span style={{ flex: 1 }}>{r.pattern.startsWith('@') ? `everyone at ${r.pattern.slice(1)}` : r.pattern}</span>
+            <span style={{ color: '#999', fontSize: '0.75rem' }}>{new Date(r.createdAt).toLocaleDateString()}</span>
+            <button onClick={() => remove(r.id)} style={styles.btnSecondary}>Remove</button>
+          </div>
+        ))}
+    </section>
   );
 }
 
@@ -226,8 +263,8 @@ function NewMailbox({ owners, domain, onCancel, onCreated }: {
       </label>
       <MailboxFields draft={draft} setDraft={setDraft} owners={owners} isDefault={false} />
       <p style={styles.note}>
-        Until the email Worker passes all mail to the app (the next step of this work), a new address also has to be
-        added to the Worker’s APP_LOCAL_PARTS before mail sent to it reaches the Inbox. Sending from it works right away.
+        Mail to the new address reaches the Inbox once the email Worker passes all mail to the app (Worker v2).
+        Until that's deployed, the address also has to be in the Worker's APP_LOCAL_PARTS. Sending works right away.
       </p>
       <div style={styles.footer}>
         {error && <span style={{ fontSize: '0.78rem', color: '#b22' }}>{error}</span>}
@@ -259,4 +296,7 @@ const styles: Record<string, React.CSSProperties> = {
   btnPrimary: { background: '#2d4a2d', color: 'white', border: 'none', borderRadius: 4, padding: '0.4rem 0.95rem', fontSize: '0.8rem', cursor: 'pointer' },
   btnSecondary: { background: 'white', color: '#333', border: '1px solid #ccc', borderRadius: 4, padding: '0.35rem 0.85rem', fontSize: '0.8rem', cursor: 'pointer' },
   btnDisabled: { background: '#eee', color: '#aaa', border: 'none', borderRadius: 4, padding: '0.4rem 0.95rem', fontSize: '0.8rem', cursor: 'default' },
+  ruleKind: { fontSize: '0.7rem', fontWeight: 600, borderRadius: 10, padding: '0.1rem 0.5rem' },
+  ruleBlock: { background: '#fbe9e9', color: '#a33' },
+  ruleAllow: { background: '#e8efe8', color: '#2d4a2d' },
 };

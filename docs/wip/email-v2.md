@@ -26,9 +26,12 @@ HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guid
    up. ☐ Karl: set Default From = karl@ on prod. (`contact_message` dropped; its 4 rows were already conversations)
    Part 2 works on branch `feat/email-v2-part2`; repoint staging to it when there's something to test
 3. ☑ Mailbox design agreed with Karl (2026-12-13, §2 below). ☑ Mailboxes in the DB built (2b core, §2 "Built").
-   ☐ Karl: repoint staging to `feat/email-v2-part2` and test Groups/People compose + Settings → Mailboxes
-   ☐ Next to build: 2a (folders, Unrouted/Spam, Worker v2), then the rest of 2b. ☐ Check whether Resend reports
-   per-recipient delivery
+   ☑ 2a built 2026-12-13 (folders, Unrouted/Spam, sender rules, digest, purge, alert endpoint, Worker v2 code;
+   see "2a built" under the PR plan). ☐ Staging: Karl deploys `feat/email-v2-part2`; Claude POSTs signed fixtures
+   to staging's `/api/inbound-email`; Karl clicks through Inbox → Unrouted/Spam, Settings → Mailboxes,
+   Groups/People compose. ☐ Prod: merge (ask first), THEN deploy Worker v2 (`cd worker && npx wrangler deploy`,
+   needs Karl's `npx wrangler login`), then a real-mail test (knowledgescout@ → Unrouted → Create mailbox).
+   ☐ Check whether Resend reports per-recipient delivery
 4. Optional: rename the staging host `draft.` → `staging.abundancearchitecture.world`
 
 **Copying prod → staging DB (worked 2026-12-12):** use the Bash tool (PowerShell redirection re-encodes files),
@@ -344,6 +347,28 @@ Part 2 may split into 2a + 2b:
    this address". Remove `APP_LOCAL_PARTS` everywhere; update porting guide and brand.ts comment
 3. **(5) Spam screening.** Layers A–C, `SpamLabel`, settings (model, threshold, on/off), health panel.
    Ships switched off; turn on after a week of reviewing its verdicts in log-only mode
+
+**2a built 2026-12-13 (branch `feat/email-v2-part2`):**
+- Schema (migration `…_conversation_folders`): `Conversation.folder` (INBOX/UNROUTED/SPAM), `recipient` (address a
+  new inbound thread was sent to), `screening` JSON `{verdict, reason, layer: routing|rules|manual, route, at}`;
+  `SenderRule` (ALLOW/BLOCK; pattern = address or `@domain`; address rules beat domain rules)
+- Inbound (`InboundService`): `dmarc@` ignored (count in the log only). New thread: mailbox = `routeRecipients`
+  over envelope + To + Cc (PERSONAL preferred, then first active); `reply+…` and newsletter replies → default;
+  none → UNROUTED; BLOCK rule → SPAM (wins over routing). Threads keep their folder. Person + `[AA Email]` notice
+  only for INBOX. Subject threading also matches person-less threads by sender. Worker v2 signals
+  (`authResults`, `listUnsubscribe`, `linkDomains`) stored in `message.meta` for part 5
+- Actions: Not spam (ALLOW sender; back to where routing puts it), Mark as spam (BLOCK address or whole domain),
+  Move to Inbox, reply from Unrouted/Spam moves it to the Inbox, "Create mailbox" from an Unrouted address (POST
+  `/api/mailboxes` with `adoptUnrouted: true`). Admin: Inbox tabs Unrouted / Spam (counts in `summary`),
+  Unrouted grouped by address, folder banner on a thread, sender rules list in Settings → Mailboxes
+- Jobs (`jobs/inboundMaintenance.ts`, 14:00 UTC daily): `[AA Unrouted]` digest of the last 24 h (none if empty);
+  purge Unrouted/Spam untouched 30 days
+- `POST /api/inbound-email/alert` (same HMAC): `[AA Alert] Raw backup forward failing`, at most hourly
+- Worker v2 (`worker/`): posts every address on DOMAIN, adds the signals, reports forward failure.
+  `APP_LOCAL_PARTS` removed from wrangler.toml. **Deploy only after the app is on prod**
+- Local checks 23/23 (routing, multi-mailbox filing, rules incl. domain + allow override, adopt, move, summary,
+  digest, purge)
+- Not in 2a: Health panel (§6), DMARC fail → Spam and the AI layer (part 5)
 
 Staging can't receive real mail (one Worker, prod domain). Test with a script that POSTs signed payloads to
 staging's `/api/inbound-email` (fixtures: known sender, unknown mailbox, spam, phishing, DMARC fail, injection

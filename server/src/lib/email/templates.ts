@@ -149,6 +149,8 @@ export type NoticeType =
   | 'Newsletter'
   | 'Email'
   | 'Newsletter Reply'
+  | 'Unrouted'
+  | 'Alert'
   | 'Test';
 
 export interface NoticeInput {

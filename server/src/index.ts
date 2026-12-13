@@ -19,7 +19,8 @@ import groupsRouter from './routes/groups';
 import sharePagesRouter from './routes/sharePages';
 import { startNewsletterQueue } from './jobs/newsletterQueue';
 import { resendWebhookHandler } from './routes/webhooks';
-import { inboundEmailHandler } from './routes/inbound';
+import { inboundAlertHandler, inboundEmailHandler } from './routes/inbound';
+import { startInboundMaintenance } from './jobs/inboundMaintenance';
 import { turnstileSiteKey } from './lib/turnstile';
 import { clientIp } from './lib/clientIp';
 
@@ -29,6 +30,7 @@ const port = process.env.PORT || 3000;
 // Must precede express.json() — signature verification needs the raw body
 app.post('/api/webhooks/resend', express.raw({ type: '*/*', limit: '1mb' }), resendWebhookHandler);
 app.post('/api/inbound-email', express.raw({ type: '*/*', limit: '2mb' }), inboundEmailHandler);
+app.post('/api/inbound-email/alert', express.raw({ type: '*/*', limit: '16kb' }), inboundAlertHandler);
 
 app.use(express.json());
 app.use(cookieParser());
@@ -97,6 +99,7 @@ MailboxService.init()
     app.listen(port, () => {
       console.log(`Server listening on port ${port}`);
       startNewsletterQueue();
+      startInboundMaintenance();
     });
   })
   .catch((err) => {

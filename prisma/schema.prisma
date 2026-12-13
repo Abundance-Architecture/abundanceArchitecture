@@ -149,7 +149,10 @@ model Conversation {
   status            ConversationStatus  @default(OPEN)
   channel           ConversationChannel
   unread            Boolean             @default(true) // has inbound the admin hasn't opened
-  mailbox           String              @default("hello") // local part of the address it lives in (brand.mailboxes)
+  mailbox           String              @default("hello") // local part of the address it lives in (mailbox table)
+  folder            ConversationFolder  @default(INBOX)
+  recipient         String? // INBOUND-started: the address it was sent to (groups Unrouted by address)
+  screening         Json? // { verdict, reason, layer, at }: why it landed in its folder
   newsletterIssueId String?             @map("newsletter_issue_id") // set for NEWSLETTER_REPLY
   groupId           String?             @map("group_id") // set when started by emailing a Group
   group             Group?              @relation(fields: [groupId], references: [id], onDelete: SetNull)
@@ -161,9 +164,35 @@ model Conversation {
   outboundEmails OutboundEmail[]
 
   @@index([status, lastMessageAt])
+  @@index([folder, lastMessageAt])
   @@index([personId])
   @@index([groupId])
   @@map("conversation")
+}
+
+/// Where a conversation lives: the Inbox, Unrouted (sent to an address that isn't a mailbox), or Spam.
+enum ConversationFolder {
+  INBOX
+  UNROUTED
+  SPAM
+}
+
+enum SenderRuleKind {
+  ALLOW // "Not spam": never Spam
+  BLOCK // "Mark as spam": always Spam
+}
+
+/// Allow/block list from Not spam / Mark as spam. pattern = an address, or "@domain" for a whole domain.
+model SenderRule {
+  id          String         @id @default(cuid())
+  siteKey     String         @map("site_key")
+  kind        SenderRuleKind
+  pattern     String
+  createdAt   DateTime       @default(now()) @map("created_at")
+  createdById String?        @map("created_by_id")
+
+  @@unique([siteKey, pattern])
+  @@map("sender_rule")
 }
 
 model Message {

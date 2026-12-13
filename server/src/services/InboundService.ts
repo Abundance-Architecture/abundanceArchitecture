@@ -7,14 +7,21 @@
 //   4. Same sender + same subject (Re:/Fwd: stripped) within 30 days, not closed
 //   5. Otherwise a new EMAIL conversation
 // Auto-replies (out-of-office, bulk) never create threads, reopen threads or notify.
+//
+// Folders (email v2 part 2a): a new thread goes to the Inbox when it was sent to an active mailbox (or a
+// reply+ address), to Unrouted when it wasn't, and to Spam when the sender is blocked. Threads keep their folder.
+// Only Inbox mail creates People and sends the "[AA Email]" notice.
 
-import { ConversationChannel, ConversationStatus, MessageDirection, Prisma } from '@prisma/client';
+import {
+  ConversationChannel, ConversationFolder, ConversationStatus, MessageDirection, Prisma, SenderRuleKind,
+} from '@prisma/client';
 import prisma from '../db';
 import * as EmailService from './EmailService';
+import * as SenderRuleService from './SenderRuleService';
 import { upsertPerson } from './PersonService';
 import { brand } from '../lib/brand';
 import { splitQuotedReply } from '../lib/email/quotes';
-import { defaultMailbox, mailboxByKey, mailboxForRecipient } from '../lib/email/mailboxes';
+import { defaultMailbox, isIgnoredSystemAddress, mailboxByKey, routeRecipients } from '../lib/email/mailboxes';
 
 export interface InboundPayload {
   recipient: string;
@@ -34,11 +41,36 @@ export interface InboundPayload {
   precedence: string | null;
   autoReply: string | null;
   attachments: { filename: string | null; contentType: string; size: number }[];
+  // Worker v2 (2026-12): screening signals
+  authResults?: string[];        // Authentication-Results / ARC-Authentication-Results headers
+  listUnsubscribe?: string | null; // List-Unsubscribe header (bulk mail)
+  linkDomains?: string[];        // domains of links in the body
 }
 
 export type InboundResult =
-  | { result: 'created' | 'appended'; conversationId: string }
+  | { result: 'created' | 'appended'; conversationId: string; folder: ConversationFolder }
   | { result: 'duplicate' | 'ignored'; reason: string };
+
+/** Stored on Conversation.screening: why a conversation landed in its folder. */
+export interface Screening {
+  verdict: 'legit' | 'spam' | 'unscreened';
+  reason: string;
+  layer: 'routing' | 'rules' | 'manual';
+  route: ConversationFolder; // where routing alone would put it (Not spam returns it there)
+  at: string;
+}
+
+const MAX_LINK_DOMAINS = 50;
+
+/** Extra signals from Worker v2, kept for screening (part 5). Older Workers send none of them. */
+function messageMeta(p: InboundPayload, automated: boolean): Prisma.InputJsonValue | typeof Prisma.JsonNull {
+  const meta: Record<string, unknown> = {};
+  if (automated) meta.automated = true;
+  if (p.authResults?.length) meta.authResults = p.authResults.map((s) => String(s).slice(0, 2000)).slice(0, 5);
+  if (p.listUnsubscribe) meta.listUnsubscribe = true;
+  if (p.linkDomains?.length) meta.linkDomains = p.linkDomains.map((s) => String(s).slice(0, 253)).slice(0, MAX_LINK_DOMAINS);
+  return Object.keys(meta).length ? (meta as Prisma.InputJsonValue) : Prisma.JsonNull;
+}
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -95,7 +127,11 @@ async function findThread(p: InboundPayload, fromEmail: string): Promise<{ id: s
       where: {
         status: { not: ConversationStatus.CLOSED },
         lastMessageAt: { gte: new Date(Date.now() - THIRTY_DAYS_MS) },
-        person: { email: fromEmail },
+        OR: [
+          { person: { email: fromEmail } },
+          // Unrouted / Spam threads have no Person yet: match the sender on their messages
+          { personId: null, messages: { some: { direction: MessageDirection.INBOUND, fromEmail } } },
+        ],
       },
       orderBy: { lastMessageAt: 'desc' },
       take: 20,
@@ -113,6 +149,10 @@ export async function handleInbound(p: InboundPayload): Promise<InboundResult> {
 
   // Mail from our own domain (e.g. a notice looping back) never becomes a conversation
   if (fromEmail.endsWith(`@${brand.domain}`)) return { result: 'ignored', reason: 'own domain' };
+  if (isIgnoredSystemAddress(p.recipient)) {
+    console.log(`[inbound] ${p.recipient.split('@')[0]}@ report recorded as a count only (raw copy in the backup mailbox)`);
+    return { result: 'ignored', reason: 'system address' };
+  }
 
   const messageIdHeader = p.messageId ? normalizeId(p.messageId) : null;
   if (messageIdHeader && (await prisma.message.findUnique({ where: { messageIdHeader }, select: { id: true } }))) {
@@ -147,24 +187,44 @@ export async function handleInbound(p: InboundPayload): Promise<InboundResult> {
 
   if (!conversationId && automated) return { result: 'ignored', reason: 'auto-reply with no thread' };
 
-  const person = await upsertPerson(fromEmail, fromName ?? undefined);
   const created = !conversationId;
+  let folder: ConversationFolder;
 
-  if (!conversationId) {
+  if (conversationId) {
+    // Threads keep their folder: mail in a conversation we're part of is trusted
+    folder = (await prisma.conversation.findUniqueOrThrow({ where: { id: conversationId }, select: { folder: true } })).folder;
+  } else {
+    // New thread: which mailbox, if any, then the sender rules
+    const ours = p.recipient.split('@')[0].startsWith('reply+');
+    const box = routeRecipients([p.recipient, ...p.to, ...p.cc]) ?? (ours || issue ? defaultMailbox() : null);
+    const route: ConversationFolder = box ? ConversationFolder.INBOX : ConversationFolder.UNROUTED;
+    const rule = await SenderRuleService.match(fromEmail);
+    folder = rule?.kind === SenderRuleKind.BLOCK ? ConversationFolder.SPAM : route;
+    const screening: Screening = rule
+      ? { verdict: rule.kind === SenderRuleKind.BLOCK ? 'spam' : 'legit', reason: `${rule.kind === SenderRuleKind.BLOCK ? 'Blocked' : 'Allowed'} sender (${rule.pattern})`, layer: 'rules', route, at: new Date().toISOString() }
+      : { verdict: 'unscreened', reason: box ? `Sent to ${box.address}` : `${p.recipient} isn’t a mailbox`, layer: 'routing', route, at: new Date().toISOString() };
+
     const conv = await prisma.conversation.create({
       data: {
         sourceSite: brand.siteKey,
-        personId: person.id,
         subject,
         channel,
         newsletterIssueId: issue?.id ?? null,
         status: ConversationStatus.OPEN,
         unread: true,
-        // New threads live in the mailbox they were sent to (hello@ for reply+… addresses)
-        mailbox: (mailboxForRecipient(p.recipient) ?? defaultMailbox()).key,
+        mailbox: (box ?? defaultMailbox()).key, // Unrouted mail sits under the default until it's moved
+        folder,
+        recipient: p.recipient.toLowerCase(),
+        screening: screening as unknown as Prisma.InputJsonValue,
       },
     });
     conversationId = conv.id;
+  }
+
+  // People are created only for Inbox mail: spam and stray mail must not fill People
+  if (folder === ConversationFolder.INBOX) {
+    const person = await upsertPerson(fromEmail, fromName ?? undefined);
+    await prisma.conversation.updateMany({ where: { id: conversationId, personId: null }, data: { personId: person.id } });
   }
 
   await prisma.message.create({
@@ -184,7 +244,7 @@ export async function handleInbound(p: InboundPayload): Promise<InboundResult> {
       inReplyTo: p.inReplyTo,
       references: p.references,
       attachments: p.attachments.length ? p.attachments : Prisma.JsonNull,
-      meta: automated ? { automated: true } : Prisma.JsonNull,
+      meta: messageMeta(p, automated),
     },
   });
 
@@ -197,7 +257,8 @@ export async function handleInbound(p: InboundPayload): Promise<InboundResult> {
     select: { mailbox: true },
   });
 
-  if (!automated) {
+  // Notices only for the Inbox; Unrouted gets a daily digest (jobs/inboundMaintenance), Spam never notifies
+  if (!automated && folder === ConversationFolder.INBOX) {
     const who = fromName ? `${fromName} <${fromEmail}>` : fromEmail;
     const box = mailboxByKey(updated.mailbox);
     EmailService.notifyAdmin({
@@ -213,6 +274,6 @@ export async function handleInbound(p: InboundPayload): Promise<InboundResult> {
     }, { replyTo: fromEmail, to: box.notifyEmail });
   }
 
-  console.log(`[inbound] ${created ? 'new' : 'appended'} ${channel.toLowerCase()} from ${EmailService.maskEmail(fromEmail)}${automated ? ' (auto)' : ''}`);
-  return { result: created ? 'created' : 'appended', conversationId };
+  console.log(`[inbound] ${created ? 'new' : 'appended'} ${channel.toLowerCase()} in ${folder.toLowerCase()} from ${EmailService.maskEmail(fromEmail)}${automated ? ' (auto)' : ''}`);
+  return { result: created ? 'created' : 'appended', conversationId, folder };
 }

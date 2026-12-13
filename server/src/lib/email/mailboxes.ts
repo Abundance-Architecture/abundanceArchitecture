@@ -82,6 +82,22 @@ export function mailboxForRecipient(recipient: string): Mailbox | null {
   return mailboxes().find((m) => m.address === addr || (domain === brand.domain && m.key === local)) ?? null;
 }
 
+/**
+ * The mailbox a new inbound conversation is filed under, from every address the message was sent to
+ * (envelope recipient + To + Cc): a PERSONAL mailbox if one is among them, else the first active one, else null.
+ * Mail to several of our mailboxes is delivered once per address; the Message-ID check makes it one conversation.
+ */
+export function routeRecipients(addresses: string[]): Mailbox | null {
+  const found = addresses.map(mailboxForRecipient).filter((m): m is Mailbox => !!m);
+  return found.find((m) => m.personal) ?? found[0] ?? null;
+}
+
+/** Addresses the system receives at that are never conversations (DMARC aggregate reports). Raw copies stay in Gmail */
+export function isIgnoredSystemAddress(recipient: string): boolean {
+  const [local, domain] = recipient.trim().toLowerCase().split('@');
+  return domain === brand.domain && local === 'dmarc';
+}
+
 /** The mailbox replies in a conversation go out from: its own, or the default if it's switched off. */
 export function sendingMailbox(key: string): Mailbox {
   const m = mailboxByKey(key);

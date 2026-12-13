@@ -9,8 +9,12 @@ import { formatPhone } from '../phone';
 type Status = 'OPEN' | 'WAITING' | 'CLOSED';
 type Filter = 'open' | 'waiting' | 'closed' | 'all';
 type Channel = 'CONTACT_FORM' | 'EMAIL' | 'NEWSLETTER_REPLY' | 'COMPOSED';
+type Folder = 'INBOX' | 'UNROUTED' | 'SPAM';
+type FolderFilter = 'inbox' | 'unrouted' | 'spam';
 
-interface Summary { open: number; waiting: number; closed: number; unread: number }
+interface Summary { open: number; waiting: number; closed: number; unread: number; unrouted?: number; spam?: number }
+
+interface Screening { verdict: string; reason: string; layer: string; at: string }
 
 export interface Mailbox { key: string; address: string; name: string; personal: boolean; active: boolean; isDefault: boolean; open: number }
 
@@ -21,6 +25,9 @@ interface ListItem {
   status: Status;
   channel: Channel;
   mailbox: string;
+  folder: Folder;
+  recipient: string | null;
+  screening: Screening | null;
   group: { id: string; name: string } | null;
   unread: boolean;
   lastMessageAt: string;
@@ -54,6 +61,9 @@ interface Detail {
   status: Status;
   channel: Channel;
   mailbox: string;
+  folder: Folder;
+  recipient: string | null;
+  screening: Screening | null;
   group: { id: string; name: string } | null;
   replyAll: { to: string[]; cc: string[] };
   createdAt: string;
@@ -107,6 +117,8 @@ function useWide(minWidth: number) {
 
 export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: Summary) => void }) {
   const [filter, setFilter] = useState<Filter>('open');
+  const [folder, setFolder] = useState<FolderFilter>('inbox');
+  const [creatingFor, setCreatingFor] = useState<string | null>(null); // Unrouted address → new mailbox form
   const [mailbox, setMailbox] = useState(''); // '' = all mailboxes
   const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
   const [query, setQuery] = useState('');
@@ -129,26 +141,38 @@ export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: S
     setSummary(mb ? await apiFetch<Summary>(`/api/inbox/summary?mailbox=${encodeURIComponent(mb)}`) : all);
   }, [onSummaryChange]);
 
-  const loadList = useCallback(async (f: Filter, q: string, mb: string) => {
-    const params = new URLSearchParams({ status: f });
+  const loadList = useCallback(async (f: Filter, q: string, mb: string, fo: FolderFilter) => {
+    // Unrouted and Spam show every status
+    const params = new URLSearchParams({ status: fo === 'inbox' ? f : 'all', folder: fo });
     if (q.trim()) params.set('q', q.trim());
-    if (mb) params.set('mailbox', mb);
+    if (mb && fo === 'inbox') params.set('mailbox', mb);
     setItems(await apiFetch<ListItem[]>(`/api/inbox/conversations?${params}`));
   }, []);
 
   useEffect(() => {
-    Promise.all([loadList('open', '', ''), refreshSummary('')]).finally(() => setLoading(false));
+    Promise.all([loadList('open', '', '', 'inbox'), refreshSummary('')]).finally(() => setLoading(false));
   }, [loadList, refreshSummary]);
 
   useEffect(() => {
     window.clearTimeout(searchTimer.current);
-    searchTimer.current = window.setTimeout(() => loadList(filter, query, mailbox), query ? 300 : 0);
+    searchTimer.current = window.setTimeout(() => loadList(filter, query, mailbox, folder), query ? 300 : 0);
     return () => window.clearTimeout(searchTimer.current);
-  }, [filter, query, mailbox, loadList]);
+  }, [filter, query, mailbox, folder, loadList]);
 
   async function afterChange(id?: string) {
-    await Promise.all([loadList(filter, query, mailbox), refreshSummary(mailbox)]);
+    await Promise.all([loadList(filter, query, mailbox, folder), refreshSummary(mailbox)]);
     if (id) setSelectedId(id);
+  }
+
+  function pickStatus(f: Filter) {
+    setFolder('inbox');
+    setFilter(f);
+  }
+
+  function pickFolder(fo: FolderFilter) {
+    setFolder(fo);
+    setSelectedId(null);
+    setCreatingFor(null);
   }
 
   function pickMailbox(mb: string) {
@@ -173,7 +197,7 @@ export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: S
       <div style={styles.toolbar}>
         <h2 style={styles.heading}>Inbox</h2>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          {multi && (
+          {multi && folder === 'inbox' && (
             <select value={mailbox} onChange={(e) => pickMailbox(e.target.value)} style={styles.select} title="Mailbox">
               <option value="">All mailboxes</option>
               {mailboxes.map((m) => (
@@ -189,8 +213,17 @@ export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: S
 
       <div style={styles.tabs}>
         {tabs.map(([key, label, count]) => (
-          <button key={key} onClick={() => setFilter(key)} style={{ ...styles.tab, ...(filter === key ? styles.tabActive : {}) }}>
+          <button key={key} onClick={() => pickStatus(key)}
+            style={{ ...styles.tab, ...(folder === 'inbox' && filter === key ? styles.tabActive : {}) }}>
             {label}{count !== undefined && <span style={styles.tabCount}>{count}</span>}
+          </button>
+        ))}
+        <span style={styles.tabDivider} />
+        {([['unrouted', 'Unrouted', summary?.unrouted], ['spam', 'Spam', summary?.spam]] as [FolderFilter, string, number | undefined][]).map(([key, label, count]) => (
+          <button key={key} onClick={() => pickFolder(key)}
+            title={key === 'unrouted' ? 'Mail sent to addresses that aren’t mailboxes' : 'Mail from blocked senders'}
+            style={{ ...styles.tab, ...(folder === key ? styles.tabActive : {}) }}>
+            {label}{!!count && <span style={styles.tabCount}>{count}</span>}
           </button>
         ))}
       </div>
@@ -198,10 +231,33 @@ export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: S
       <div style={{ ...styles.panes, gridTemplateColumns: showSidebar ? '320px minmax(0,1fr) 260px' : '320px minmax(0,1fr)' }}>
         <div style={styles.list}>
           {items.length === 0 && (
-            <p style={styles.empty}>{query ? `Nothing matches “${query}”.` : filter === 'open' ? 'Nothing needs a reply. 🎉' : 'No conversations here.'}</p>
+            <p style={styles.empty}>
+              {query ? `Nothing matches “${query}”.`
+                : folder === 'unrouted' ? 'Nothing here: all mail went to a mailbox.'
+                : folder === 'spam' ? 'No spam.'
+                : filter === 'open' ? 'Nothing needs a reply. 🎉' : 'No conversations here.'}
+            </p>
           )}
-          {items.map((c) => (
-            <button key={c.id} onClick={() => { setSelectedId(c.id); setComposing(false); }}
+          {folder !== 'inbox' && items.length > 0 && (
+            <p style={styles.folderNote}>
+              {folder === 'unrouted'
+                ? 'Sent to addresses that aren’t mailboxes. No notices, no People created.'
+                : 'From blocked senders. No notices, no People created.'} Deleted after 30 days untouched.
+            </p>
+          )}
+          {(folder === 'unrouted' ? groupByRecipient(items) : [[null, items] as const]).map(([address, group]) => (
+            <div key={address ?? 'all'}>
+              {address && (
+                <div style={styles.groupHead}>
+                  <span style={{ fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{address}</span>
+                  <span style={{ color: '#999' }}>{group.length}</span>
+                  <span style={{ flex: 1 }} />
+                  <button onClick={() => { setCreatingFor(address); setSelectedId(null); setComposing(false); }}
+                    style={styles.btnSm} title={`Make ${address} a mailbox and move these into it`}>Create mailbox</button>
+                </div>
+              )}
+              {group.map((c) => (
+            <button key={c.id} onClick={() => { setSelectedId(c.id); setComposing(false); setCreatingFor(null); }}
               className={`aa-pick${selectedId === c.id ? ' is-selected' : ''}`} style={styles.item}>
               <div style={styles.itemTop}>
                 <span style={{ ...styles.itemName, fontWeight: c.unread ? 700 : 600 }}>
@@ -216,18 +272,25 @@ export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: S
                 {c.last?.text}
               </div>
               <div style={styles.itemMeta}>
-                {multi && !mailbox && <span className="aa-badge" style={styles.mailboxBadge}>{local(c.mailbox)}</span>}
+                {multi && !mailbox && folder === 'inbox' && <span className="aa-badge" style={styles.mailboxBadge}>{local(c.mailbox)}</span>}
+                {folder === 'spam' && c.recipient && <span className="aa-badge" style={styles.mailboxBadge}>{c.recipient}</span>}
                 {c.group && <span className="aa-badge" style={styles.groupBadge}>{c.group.name}</span>}
-                {filter === 'all' && <StatusBadge status={c.status} />}
+                {folder === 'inbox' && filter === 'all' && <StatusBadge status={c.status} />}
                 <span>{CHANNEL_LABEL[c.channel]}</span>
                 {c.messageCount > 1 && <span>· {c.messageCount} messages</span>}
               </div>
+              {folder === 'spam' && c.screening && <div style={styles.itemReason}>{c.screening.reason}</div>}
             </button>
+              ))}
+            </div>
           ))}
         </div>
 
         <div style={styles.threadPane}>
-          {composing ? (
+          {creatingFor ? (
+            <CreateMailboxFrom address={creatingFor} onCancel={() => setCreatingFor(null)}
+              onCreated={async () => { setCreatingFor(null); await afterChange(); }} />
+          ) : composing ? (
             <Compose mailboxes={mailboxes} onCancel={() => setComposing(false)}
               onSent={async (id) => { setComposing(false); setFilter('waiting'); await afterChange(id); }} />
           ) : selectedId ? (
@@ -240,6 +303,145 @@ export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: S
 
         {showSidebar && <div id="inbox-sidebar" style={styles.sidebar} />}
       </div>
+    </div>
+  );
+}
+
+/** Unrouted conversations grouped by the address they were sent to, busiest address first. */
+function groupByRecipient(items: ListItem[]): (readonly [string, ListItem[]])[] {
+  const groups = new Map<string, ListItem[]>();
+  for (const c of items) {
+    const key = c.recipient ?? '(unknown address)';
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  return [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+}
+
+/** Inbox → Unrouted → "Create mailbox": makes the address a Shared mailbox and moves its conversations in. */
+function CreateMailboxFrom({ address, onCancel, onCreated }: {
+  address: string; onCancel: () => void; onCreated: () => Promise<void>;
+}) {
+  const key = address.split('@')[0];
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch('/api/mailboxes', {
+        method: 'POST',
+        body: JSON.stringify({ key, name, kind: 'SHARED', adoptUnrouted: true }),
+      });
+      await onCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t create the mailbox');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ ...styles.thread, padding: '1rem 1.1rem', gap: 10 }}>
+      <h3 style={styles.threadSubject}>Create mailbox {address}</h3>
+      <p style={{ fontSize: '0.85rem', color: '#555', margin: 0, lineHeight: 1.5 }}>
+        Mail to {address} will land in the Inbox from now on, and its Unrouted conversations move in now. You can
+        send from it in Compose. It starts as a Shared mailbox; change its kind, signature or notices in
+        Settings → Mailboxes.
+      </p>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Name shown in From</span>
+        <input autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Abundance Architecture" style={styles.input} />
+      </label>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center' }}>
+        {error && <span style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</span>}
+        <button onClick={onCancel} style={styles.btnSm}>Cancel</button>
+        <button onClick={create} disabled={busy || !name.trim()} style={styles.btnPrimary}>
+          {busy ? 'Creating…' : 'Create mailbox'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Folder state and actions for one conversation: a banner for Unrouted / Spam, and Mark as spam (blocks the
+ * sender, optionally the whole domain) for anything someone sent us.
+ */
+function FolderBar({ detail, onMoved }: { detail: Detail; onMoved: (d: Detail) => void }) {
+  const [confirmSpam, setConfirmSpam] = useState(false);
+  const [wholeDomain, setWholeDomain] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const sender = detail.messages.find((m) => m.direction === 'INBOUND')?.fromEmail;
+  const domain = sender?.split('@')[1];
+
+  async function act(path: string, body?: object) {
+    setBusy(true);
+    setError(null);
+    try {
+      onMoved(await apiFetch<Detail>(`/api/inbox/conversations/${detail.id}/${path}`, {
+        method: 'POST', body: JSON.stringify(body ?? {}),
+      }));
+      setConfirmSpam(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That didn’t work');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const spamConfirm = confirmSpam && sender && (
+    <div style={styles.folderActions}>
+      <span>Block {sender} from now on?</span>
+      {domain && (
+        <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+          <input type="checkbox" checked={wholeDomain} onChange={(e) => setWholeDomain(e.target.checked)} />
+          everyone at {domain}
+        </label>
+      )}
+      <span style={{ flex: 1 }} />
+      <button onClick={() => setConfirmSpam(false)} style={styles.btnSm}>Cancel</button>
+      <button onClick={() => act('spam', { wholeDomain })} disabled={busy} style={styles.btnDanger}>Mark as spam</button>
+    </div>
+  );
+
+  if (detail.folder === 'INBOX') {
+    if (!sender) return null;
+    return (
+      <>
+        {!confirmSpam && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4 }}>
+            <button onClick={() => setConfirmSpam(true)} style={styles.linkBtn}>Mark as spam…</button>
+          </div>
+        )}
+        {spamConfirm}
+        {error && <div style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</div>}
+      </>
+    );
+  }
+
+  return (
+    <div style={{ ...styles.folderBanner, ...(detail.folder === 'SPAM' ? styles.folderBannerSpam : {}) }}>
+      <div>
+        <strong>{detail.folder === 'SPAM' ? 'Spam' : 'Unrouted'}</strong>
+        {' · '}{detail.screening?.reason ?? (detail.folder === 'SPAM' ? 'Blocked sender' : `Sent to ${detail.recipient ?? 'an unknown address'}`)}
+      </div>
+      {detail.folder === 'SPAM' ? (
+        <div style={styles.folderActions}>
+          <span style={{ flex: 1 }}>Not spam allows this sender from now on.</span>
+          <button onClick={() => act('not-spam')} disabled={busy} style={styles.btnPrimary}>Not spam</button>
+        </div>
+      ) : !confirmSpam && (
+        <div style={styles.folderActions}>
+          <span style={{ flex: 1 }}>Replying also moves it to the Inbox.</span>
+          <button onClick={() => setConfirmSpam(true)} disabled={busy} style={styles.btnSm}>Mark as spam…</button>
+          <button onClick={() => act('move-to-inbox')} disabled={busy} style={styles.btnPrimary}>Move to Inbox</button>
+        </div>
+      )}
+      {spamConfirm}
+      {error && <div style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</div>}
     </div>
   );
 }
@@ -387,6 +589,10 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
             : <button onClick={() => setStatus('OPEN')} style={styles.btnSm}>Reopen</button>}
           {detail.status === 'WAITING' && <button onClick={() => setStatus('OPEN')} style={styles.btnSm}>Mark open</button>}
         </div>
+      </div>
+
+      <div style={{ padding: '0 1.1rem' }}>
+        <FolderBar detail={detail} onMoved={(d) => { setDetail(d); onChanged(); }} />
       </div>
 
       <div style={styles.messages}>
@@ -669,6 +875,14 @@ const styles: Record<string, React.CSSProperties> = {
   // (currentColor), which left a grey underline on every previously active tab
   tabActive: { color: '#1a1917', borderBottom: '2px solid #2d4a2d', fontWeight: 500 },
   tabCount: { marginLeft: 6, fontSize: '0.72rem', color: '#999' },
+  tabDivider: { width: 1, background: '#e5e5e5', margin: '0.4rem 0.5rem' },
+  folderNote: { fontSize: '0.75rem', color: '#888', margin: '0.25rem 0.25rem 0.5rem', lineHeight: 1.4 },
+  groupHead: { display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: '#444', padding: '0.6rem 0.25rem 0.35rem', borderBottom: '1px solid #eee', marginBottom: 4 },
+  itemReason: { fontSize: '0.7rem', color: '#a33', marginTop: 2 },
+  folderBanner: { background: '#f4f6fa', border: '1px solid #dde3ee', borderRadius: 6, padding: '0.6rem 0.75rem', marginTop: '0.6rem', fontSize: '0.83rem', color: '#334', display: 'flex', flexDirection: 'column', gap: 8 },
+  folderBannerSpam: { background: '#fbf1f1', border: '1px solid #efd5d5', color: '#533' },
+  folderActions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.8rem', color: '#555' },
+  btnDanger: { background: '#a33', color: 'white', border: 'none', borderRadius: 4, padding: '0.4rem 0.95rem', fontSize: '0.8rem', cursor: 'pointer' },
   panes: { display: 'grid', gap: '0.9rem', flex: 1, minHeight: 0 },
   list: { overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, paddingRight: 2 },
   empty: { color: '#888', fontSize: '0.88rem', padding: '1rem 0.25rem' },

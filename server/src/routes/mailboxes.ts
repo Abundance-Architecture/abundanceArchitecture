@@ -4,6 +4,7 @@
 import { Router, Request, Response } from 'express';
 import { requireAdmin } from '../middleware/auth';
 import * as MailboxService from '../services/MailboxService';
+import * as ConversationService from '../services/ConversationService';
 import { brand } from '../lib/brand';
 
 const router = Router();
@@ -25,7 +26,13 @@ router.get('/', async (_req: Request, res: Response) => {
 
 router.post('/', async (req: Request, res: Response) => {
   try {
-    res.status(201).json(await MailboxService.create((req.body ?? {}) as MailboxService.MailboxInput));
+    const body = (req.body ?? {}) as MailboxService.MailboxInput & { adoptUnrouted?: unknown };
+    const created = await MailboxService.create(body);
+    // "Create mailbox from this address" (Inbox → Unrouted): move that address's conversations into it
+    const adopted = body.adoptUnrouted === true
+      ? await ConversationService.adoptUnrouted(`${created.key}@${brand.domain}`, created.key)
+      : 0;
+    res.status(201).json({ ...created, adopted });
   } catch (err) {
     fail(res, err, 'create');
   }
