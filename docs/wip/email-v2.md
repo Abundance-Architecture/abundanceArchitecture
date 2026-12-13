@@ -12,10 +12,12 @@ HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guid
 **Staging, in progress (Karl was deploying when we stopped):**
 - ☑ Staging DB reset to a copy of prod (2026-12-12): row counts and the 13 migrations matched; local dump deleted.
   Recipe below
-- ◐ Karl: staging service branch → `feat/email-v2`, delete `SITE_MODE`; deploy started. **First thing: check the
-  deploy finished and the migration `20261212222242_…` applied** (`railway logs --environment staging`)
-- ☐ Karl: remove staging's `abundancearchitecture-staging.up.railway.app` domain (bypasses Cloudflare), keep
-  `draft.abundancearchitecture.world`, confirm the Cloudflare admin-IP rule covers the `draft.` host
+- ☑ Staging runs `feat/email-v2` without `SITE_MODE` (serves the teaser + admin); migration
+  `20261212222242_…` applied, `conversation.title` present, `contact_message` gone (checked 2026-12-13)
+- ☑ `abundancearchitecture-staging.up.railway.app` removed (404). No Cloudflare admin-IP rule exists any more: all
+  three were deleted on incident day 3 (see incident log); admin is protected by its login only
+- Note: `draft.` now serves the public teaser without `noindex` (the draft mode added it). Low risk; add noindex
+  for non-production hosts if it matters
 - Keep `EMAIL_MODE=redirect` on staging (it holds real subscriber data); it redirects to Karl
 
 **Next, in order:**
@@ -56,6 +58,17 @@ Also on the table (not scheduled): whether the three message tables can be conso
 legacy `contact_message` table (migration `20261212222242_conversation_title_drop_contact_message`). Compose
 now always starts from the default (no longer from the Inbox's mailbox filter). After deploy, Karl sets
 Settings → Inbox → Default From address = karl@. New setting type `select` in `lib/settings.ts`.
+
+**Part 1 passed Karl's staging test 2026-12-13.** Added to part 1 the same day (Karl's UX notes), on staging for
+a second test:
+- Selection style: selected list item is filled dark green with white text, no outlines (`.aa-pick` /
+  `.is-selected` in `client/index.html`); People, Inbox, Groups
+- People: click a conversation or a sent email to open it in the right pane, with "← {person}" back.
+  Conversations reuse the Inbox `Thread` (reply works there). Inbox sidebar "Other conversations" are clickable
+- Sent-email content is now stored on `outbound_email` (`html`, `text`; migration `20261213170034_…`); older rows
+  show details only; newsletter copies render their issue (`GET /api/email/outbound/:id`, `EmailView.tsx`)
+- Phones: `(123) 456-7890` for 10-digit North American numbers, anything else as typed (`lib/phone.ts`, mirrored in
+  `client/src/phone.ts`); applied on contact form + People save, People field on blur, and display
 
 **Message model (Karl, 2026-12-12):** one message = one sender, one or more recipients, both directions.
 `message` already stores it that way (`to_emails` / `cc_emails` / `bcc_emails` on one row); a shared send is one

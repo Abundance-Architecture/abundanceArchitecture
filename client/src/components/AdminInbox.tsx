@@ -4,6 +4,7 @@ import { apiFetch } from '../api';
 import NewsletterInvite from './NewsletterInvite';
 import AddressListInput from './AddressListInput';
 import { conversationTitle } from '../conversationTitle';
+import { formatPhone } from '../phone';
 
 type Status = 'OPEN' | 'WAITING' | 'CLOSED';
 type Filter = 'open' | 'waiting' | 'closed' | 'all';
@@ -11,7 +12,7 @@ type Channel = 'CONTACT_FORM' | 'EMAIL' | 'NEWSLETTER_REPLY' | 'COMPOSED';
 
 interface Summary { open: number; waiting: number; closed: number; unread: number }
 
-interface Mailbox { key: string; address: string; name: string; personal: boolean; isDefault: boolean; open: number }
+export interface Mailbox { key: string; address: string; name: string; personal: boolean; isDefault: boolean; open: number }
 
 interface ListItem {
   id: string;
@@ -211,10 +212,10 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
           )}
           {items.map((c) => (
             <button key={c.id} onClick={() => { setSelectedId(c.id); setComposing(false); }}
-              style={{ ...styles.item, ...(selectedId === c.id ? styles.itemActive : {}) }}>
+              className={`aa-pick${selectedId === c.id ? ' is-selected' : ''}`} style={styles.item}>
               <div style={styles.itemTop}>
                 <span style={{ ...styles.itemName, fontWeight: c.unread ? 700 : 600 }}>
-                  {c.unread && <span style={styles.dot} />}
+                  {c.unread && <span className="aa-dot" style={styles.dot} />}
                   {conversationTitle(c)}
                 </span>
                 <span style={styles.itemTime}>{ago(c.lastMessageAt)}</span>
@@ -225,8 +226,8 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
                 {c.last?.text}
               </div>
               <div style={styles.itemMeta}>
-                {multi && !mailbox && <span style={styles.mailboxBadge}>{local(c.mailbox)}</span>}
-                {c.group && <span style={styles.groupBadge}>{c.group.name}</span>}
+                {multi && !mailbox && <span className="aa-badge" style={styles.mailboxBadge}>{local(c.mailbox)}</span>}
+                {c.group && <span className="aa-badge" style={styles.groupBadge}>{c.group.name}</span>}
                 {filter === 'all' && <StatusBadge status={c.status} />}
                 <span>{CHANNEL_LABEL[c.channel]}</span>
                 {c.messageCount > 1 && <span>· {c.messageCount} messages</span>}
@@ -241,7 +242,7 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
               onSent={async (id) => { setComposing(false); setFilter('waiting'); await afterChange(id); }} />
           ) : selectedId ? (
             <Thread key={selectedId} id={selectedId} onChanged={() => afterChange()} showSidebar={showSidebar}
-              mailboxes={mailboxes} />
+              mailboxes={mailboxes} onOpenConversation={(id) => { setSelectedId(id); setComposing(false); }} />
           ) : (
             <p style={styles.empty}>Select a conversation, or Compose a new email.</p>
           )}
@@ -305,13 +306,15 @@ function EditableTitle({ detail, onSave }: { detail: Detail; onSave: (title: str
 
 function StatusBadge({ status }: { status: Status }) {
   const [bg, fg] = STATUS_COLORS[status];
-  return <span style={{ ...styles.badge, background: bg, color: fg }}>{status.toLowerCase()}</span>;
+  return <span className="aa-badge" style={{ ...styles.badge, background: bg, color: fg }}>{status.toLowerCase()}</span>;
 }
 
 // ─── Thread ──────────────────────────────────────────────────────────────────
 
-function Thread({ id, onChanged, showSidebar, mailboxes }: {
+/** One conversation with its reply box. Also used inside People (showSidebar false). */
+export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversation }: {
   id: string; onChanged: () => void; showSidebar: boolean; mailboxes: Mailbox[];
+  onOpenConversation?: (id: string) => void; // makes the sidebar's "Other conversations" clickable
 }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [body, setBody] = useState('');
@@ -406,7 +409,7 @@ function Thread({ id, onChanged, showSidebar, mailboxes }: {
               <span style={styles.msgTime}>{new Date(m.createdAt).toLocaleString()}</span>
             </div>
             <Participants m={m} />
-            {m.meta?.phone && <div style={styles.msgExtra}>📞 {m.meta.phone}</div>}
+            {m.meta?.phone && <div style={styles.msgExtra}>📞 {formatPhone(m.meta.phone)}</div>}
             <div style={styles.msgBody}>{m.text}</div>
             {m.quotedText && <QuotedText text={m.quotedText} />}
             {m.attachments && m.attachments.length > 0 && (
@@ -442,7 +445,7 @@ function Thread({ id, onChanged, showSidebar, mailboxes }: {
         </div>
       </div>
 
-      {showSidebar && detail.person && <PersonSidebar person={detail.person} onChanged={reload} />}
+      {showSidebar && detail.person && <PersonSidebar person={detail.person} onChanged={reload} onOpenConversation={onOpenConversation} />}
     </div>
   );
 }
@@ -475,7 +478,9 @@ function QuotedText({ text }: { text: string }) {
 }
 
 // Rendered into the third grid column (#inbox-sidebar) with a portal, so it can live with the thread's data
-function PersonSidebar({ person, onChanged }: { person: NonNullable<Detail['person']>; onChanged: () => void }) {
+function PersonSidebar({ person, onChanged, onOpenConversation }: {
+  person: NonNullable<Detail['person']>; onChanged: () => void; onOpenConversation?: (id: string) => void;
+}) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => { setSlot(document.getElementById('inbox-sidebar')); }, []);
   if (!slot) return null;
@@ -485,7 +490,7 @@ function PersonSidebar({ person, onChanged }: { person: NonNullable<Detail['pers
     <div style={styles.sideCard}>
       <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>{person.name || person.email}</div>
       {person.name && <div style={styles.sideMuted}>{person.email}</div>}
-      {person.phone && <div style={styles.sideMuted}>📞 {person.phone}</div>}
+      {person.phone && <div style={styles.sideMuted}>📞 {formatPhone(person.phone)}</div>}
       <div style={styles.sideMuted}>Since {new Date(person.createdAt).toLocaleDateString()}</div>
       {person.tags.length > 0 && (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
@@ -512,9 +517,10 @@ function PersonSidebar({ person, onChanged }: { person: NonNullable<Detail['pers
       <div style={styles.sideCard}>
         <div style={styles.sideTitle}>Other conversations</div>
         {person.conversations.map((c) => (
-          <div key={c.id} style={{ fontSize: '0.82rem', marginBottom: 4 }}>
+          <button key={c.id} onClick={() => onOpenConversation?.(c.id)} disabled={!onOpenConversation}
+            className="aa-pick" style={styles.sideConv} title="Open this conversation">
             <StatusBadge status={c.status} /> {conversationTitle(c)}
-          </div>
+          </button>
         ))}
       </div>
     )}
@@ -659,6 +665,7 @@ const styles: Record<string, React.CSSProperties> = {
   select: { border: '1px solid #ddd', borderRadius: 4, padding: '0.4rem 0.5rem', fontSize: '0.85rem', fontFamily: 'inherit', background: 'white' },
   composeRow: { display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.85rem', color: '#555' },
   composeLabel: { width: 34, flexShrink: 0, fontSize: '0.8rem', color: '#777' },
+  sideConv: { display: 'block', width: '100%', textAlign: 'left', background: 'transparent', border: 'none', borderRadius: 4, padding: '0.25rem 0.3rem', marginBottom: 2, fontSize: '0.82rem', fontFamily: 'inherit', cursor: 'pointer' },
   fromWarn: { borderColor: '#d9a441', background: '#fdf6e7' },
   fromWarnNote: { fontSize: '0.78rem', color: '#8a5a00', background: '#fdf6e7', border: '1px solid #f0dcae', borderRadius: 4, padding: '0.35rem 0.6rem', marginLeft: 42 },
   groupBadge: { borderRadius: 3, fontSize: '0.66rem', fontWeight: 600, padding: '1px 6px', background: '#f3ecf8', color: '#5b3a7a' },
@@ -672,7 +679,6 @@ const styles: Record<string, React.CSSProperties> = {
   list: { overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, paddingRight: 2 },
   empty: { color: '#888', fontSize: '0.88rem', padding: '1rem 0.25rem' },
   item: { textAlign: 'left', background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '0.65rem 0.8rem', cursor: 'pointer', fontFamily: 'inherit', display: 'flex', flexDirection: 'column', gap: 2 },
-  itemActive: { borderColor: '#2d4a2d', boxShadow: '0 0 0 1px #2d4a2d' },
   itemTop: { display: 'flex', justifyContent: 'space-between', gap: 8 },
   itemName: { fontSize: '0.85rem', color: '#1a1917', display: 'flex', alignItems: 'center', gap: 6, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' },
   dot: { width: 7, height: 7, borderRadius: 4, background: '#2d4a2d', flexShrink: 0 },

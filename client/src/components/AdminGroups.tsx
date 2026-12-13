@@ -118,8 +118,9 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
             <p style={styles.muted}>No groups yet. A group is a named set of people you email together, e.g. “Site design collaborators”.</p>
           )}
           {groups.map((g) => (
-            <div key={g.id} onClick={() => select(g.id)}
-              style={{ ...styles.card, ...(selected?.id === g.id ? styles.cardActive : {}) }}>
+            <div key={g.id} role="button" tabIndex={0} onClick={() => select(g.id)}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); select(g.id); } }}
+              className={`aa-pick${selected?.id === g.id ? ' is-selected' : ''}`} style={styles.card}>
               <div style={styles.cardName}>{g.name}</div>
               {g.description && <div style={styles.cardDesc}>{g.description}</div>}
               <div style={styles.cardMeta}>
@@ -220,7 +221,6 @@ const styles: Record<string, React.CSSProperties> = {
   layout: { display: 'flex', gap: '1.25rem', alignItems: 'flex-start' },
   list: { width: 320, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 8 },
   card: { background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '0.85rem 1rem', cursor: 'pointer' },
-  cardActive: { borderColor: '#2d4a2d', boxShadow: '0 0 0 1px #2d4a2d' },
   cardName: { fontWeight: 500, fontSize: '0.9rem', marginBottom: 2 },
   cardDesc: { fontSize: '0.8rem', color: '#666', marginBottom: 4, overflow: 'hidden', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical' },
   cardMeta: { fontSize: '0.72rem', color: '#999' },

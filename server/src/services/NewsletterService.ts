@@ -138,6 +138,22 @@ export async function preview(input: IssueInput) {
   return personalize(rendered, SAMPLE_LINKS);
 }
 
+/**
+ * An issue rendered for the admin's "view sent email" (newsletter copies don't store their own content).
+ * Personal links are replaced with sample ones; the postal address is the current setting.
+ */
+export async function renderForViewing(issueId: string) {
+  const issue = await prisma.newsletterIssue.findUnique({ where: { id: issueId }, include: { list: true } });
+  if (!issue) return null;
+  return personalize(
+    renderIssue({
+      subject: issue.subject, preheader: issue.preheader, markdown: issue.markdown, listName: issue.list.name,
+      postalAddress: await getSetting('newsletter.postalAddress'),
+    }),
+    SAMPLE_LINKS,
+  );
+}
+
 /** Sends the current draft to ADMIN_NOTIFY_EMAIL (or `to`). Links in a test point to sample pages. */
 export async function sendTest(id: string, to?: string) {
   const issue = await prisma.newsletterIssue.findUnique({ where: { id }, include: { list: true } });

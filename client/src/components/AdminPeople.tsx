@@ -2,6 +2,12 @@ import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import NewsletterInvite from './NewsletterInvite';
 import { conversationTitle } from '../conversationTitle';
+import { formatPhone } from '../phone';
+import { Thread, Mailbox } from './AdminInbox';
+import EmailView from './EmailView';
+
+/** What the right pane shows: the person, or one of their conversations / sent emails (with a way back). */
+type PaneView = { kind: 'person' } | { kind: 'conversation'; id: string } | { kind: 'email'; id: string };
 
 interface Newsletter {
   active: boolean;
@@ -59,6 +65,8 @@ export default function AdminPeople() {
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState({ name: '', phone: '', notes: '' });
   const [query, setQuery] = useState('');
+  const [view, setView] = useState<PaneView>({ kind: 'person' });
+  const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
 
   // Client-side search: every word must match name, email, phone, notes or a tag.
   // Fine at current scale; move server-side when the list grows into the thousands.
@@ -79,8 +87,20 @@ export default function AdminPeople() {
   async function selectPerson(p: Person) {
     const detail = await apiFetch<Person>(`/api/people/${p.id}`);
     setSelected(detail);
-    setForm({ name: detail.name ?? '', phone: detail.phone ?? '', notes: detail.notes ?? '' });
+    setForm({ name: detail.name ?? '', phone: formatPhone(detail.phone), notes: detail.notes ?? '' });
     setEditing(false);
+    setView({ kind: 'person' });
+  }
+
+  // Refresh the selected person's data (e.g. after replying in a conversation) without leaving the current view
+  async function refreshSelected() {
+    if (!selected) return;
+    setSelected(await apiFetch<Person>(`/api/people/${selected.id}`));
+  }
+
+  async function openConversation(id: string) {
+    if (!mailboxes.length) setMailboxes(await apiFetch<Mailbox[]>('/api/inbox/mailboxes'));
+    setView({ kind: 'conversation', id });
   }
 
   async function saveEdit() {
@@ -134,22 +154,42 @@ export default function AdminPeople() {
           {visible.map((p) => (
             <div
               key={p.id}
+              role="button"
+              tabIndex={0}
               onClick={() => selectPerson(p)}
-              style={{ ...styles.card, ...(selected?.id === p.id ? styles.cardActive : {}) }}
+              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); selectPerson(p); } }}
+              className={`aa-pick${selected?.id === p.id ? ' is-selected' : ''}`}
+              style={styles.card}
             >
               <div style={styles.cardName}>{p.name ?? <em style={{ color: '#aaa' }}>no name</em>}</div>
               <div style={styles.cardEmail}>{p.email}</div>
               <div style={styles.badges}>
-                {p.newsletter && subState(p.newsletter) === 'confirmed' && <span style={styles.badgeGreen}>subscriber</span>}
-                {p.newsletter && subState(p.newsletter) === 'pending' && <span style={styles.badgeAmber}>pending</span>}
-                {(p._count?.conversations ?? 0) > 0 && <span style={styles.badgeBlue}>{p._count!.conversations} conv</span>}
-                {p.isAdmin && <span style={styles.badgeGray}>admin</span>}
+                {p.newsletter && subState(p.newsletter) === 'confirmed' && <span className="aa-badge" style={styles.badgeGreen}>subscriber</span>}
+                {p.newsletter && subState(p.newsletter) === 'pending' && <span className="aa-badge" style={styles.badgeAmber}>pending</span>}
+                {(p._count?.conversations ?? 0) > 0 && <span className="aa-badge" style={styles.badgeBlue}>{p._count!.conversations} conv</span>}
+                {p.isAdmin && <span className="aa-badge" style={styles.badgeGray}>admin</span>}
               </div>
             </div>
           ))}
         </div>
 
-        {selected && (
+        {selected && view.kind !== 'person' && (
+          <div style={styles.detail}>
+            <div style={styles.backBar}>
+              <button onClick={() => { setView({ kind: 'person' }); refreshSelected(); }} style={styles.backBtn}>
+                ← {selected.name || selected.email}
+              </button>
+              <span style={styles.backWhat}>{view.kind === 'conversation' ? 'Conversation' : 'Sent email'}</span>
+            </div>
+            {view.kind === 'conversation' ? (
+              <Thread key={view.id} id={view.id} showSidebar={false} mailboxes={mailboxes} onChanged={() => {}} />
+            ) : (
+              <EmailView key={view.id} id={view.id} onOpenConversation={openConversation} />
+            )}
+          </div>
+        )}
+
+        {selected && view.kind === 'person' && (
           <div style={styles.detail}>
             <div style={styles.detailHeader}>
               <div>
@@ -177,7 +217,8 @@ export default function AdminPeople() {
             {editing && (
               <div style={styles.editFields}>
                 <input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  placeholder="Phone" style={styles.inputInline} />
+                  onBlur={() => setForm((f) => ({ ...f, phone: formatPhone(f.phone) }))}
+                  placeholder="Phone, e.g. (123) 456-7890 or +44 20 7946 0958" style={styles.inputInline} />
                 <textarea value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })}
                   placeholder="Notes" style={{ ...styles.inputInline, height: 80, resize: 'vertical' }} />
               </div>
@@ -185,7 +226,7 @@ export default function AdminPeople() {
 
             {!editing && (
               <div style={styles.meta}>
-                {selected.phone && <span style={styles.metaItem}>📞 {selected.phone}</span>}
+                {selected.phone && <span style={styles.metaItem}>📞 {formatPhone(selected.phone)}</span>}
                 {selected.notes && <p style={styles.notes}>{selected.notes}</p>}
                 <span style={styles.metaItem}>Joined {new Date(selected.createdAt).toLocaleDateString()}</span>
               </div>
@@ -238,11 +279,12 @@ export default function AdminPeople() {
               <div style={styles.section}>
                 <h4 style={styles.sectionTitle}>Emails sent ({selected.outboundEmails.length})</h4>
                 {selected.outboundEmails.map((e) => (
-                  <div key={e.id} style={styles.emailRow}>
+                  <button key={e.id} onClick={() => setView({ kind: 'email', id: e.id })}
+                    className="aa-pick" style={styles.emailRow} title="View this email">
                     <span style={{ flex: 1, minWidth: 0 }}>{e.subject}</span>
                     <span style={styles.emailStatus}>{e.status.toLowerCase()}</span>
                     <span style={styles.msgDate}>{new Date(e.createdAt).toLocaleDateString()}</span>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -251,12 +293,13 @@ export default function AdminPeople() {
               <div style={styles.section}>
                 <h4 style={styles.sectionTitle}>Conversations ({selected.conversations.length})</h4>
                 {selected.conversations.map((c) => (
-                  <div key={c.id} style={styles.msgItem}>
+                  <button key={c.id} onClick={() => openConversation(c.id)}
+                    className="aa-pick" style={styles.msgItem} title="Open this conversation">
                     <div style={styles.msgSubject}>{conversationTitle(c)}</div>
                     <div style={styles.msgDate}>
-                      {c.status.toLowerCase()} · last activity {new Date(c.lastMessageAt).toLocaleDateString()} · open it in Inbox
+                      {c.status.toLowerCase()} · last activity {new Date(c.lastMessageAt).toLocaleDateString()}
                     </div>
-                  </div>
+                  </button>
                 ))}
               </div>
             )}
@@ -276,14 +319,16 @@ const styles: Record<string, React.CSSProperties> = {
   list: { flex: 1, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
   listNarrow: { maxWidth: 320 },
   card: { background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '0.85rem 1rem', cursor: 'pointer' },
-  cardActive: { borderColor: '#2d4a2d', boxShadow: '0 0 0 1px #2d4a2d' },
+  backBar: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid #f0f0f0', paddingBottom: '0.6rem', marginBottom: '0.9rem' },
+  backBtn: { background: 'white', border: '1px solid #ddd', borderRadius: 4, padding: '0.35rem 0.8rem', fontSize: '0.82rem', cursor: 'pointer', fontFamily: 'inherit' },
+  backWhat: { fontSize: '0.72rem', color: '#999', textTransform: 'uppercase', letterSpacing: '0.05em' },
   cardName: { fontWeight: 500, fontSize: '0.9rem', marginBottom: 2 },
   cardEmail: { fontSize: '0.82rem', color: '#666', marginBottom: 6 },
   badges: { display: 'flex', gap: 4, flexWrap: 'wrap' },
   badgeGreen: { background: '#e8efe8', color: '#2d4a2d', borderRadius: 3, fontSize: '0.68rem', fontWeight: 600, padding: '1px 6px' },
   search: { border: '1px solid #ddd', borderRadius: 4, padding: '0.4rem 0.65rem', fontSize: '0.85rem', fontFamily: 'inherit', width: 260 },
   badgeAmber: { background: '#fdf3e0', color: '#8a5a00', borderRadius: 3, fontSize: '0.68rem', fontWeight: 600, padding: '1px 6px' },
-  emailRow: { display: 'flex', gap: 10, alignItems: 'baseline', fontSize: '0.84rem', padding: '0.35rem 0', borderBottom: '1px solid #f5f5f5' },
+  emailRow: { display: 'flex', gap: 10, alignItems: 'baseline', width: '100%', textAlign: 'left', background: 'transparent', border: 'none', borderBottom: '1px solid #f5f5f5', fontSize: '0.84rem', fontFamily: 'inherit', padding: '0.4rem 0.3rem', cursor: 'pointer' },
   emailStatus: { fontSize: '0.72rem', color: '#777', whiteSpace: 'nowrap' },
   badgeBlue: { background: '#e8f0f8', color: '#2850a0', borderRadius: 3, fontSize: '0.68rem', fontWeight: 600, padding: '1px 6px' },
   badgeGray: { background: '#eee', color: '#555', borderRadius: 3, fontSize: '0.68rem', fontWeight: 600, padding: '1px 6px' },
@@ -298,7 +343,7 @@ const styles: Record<string, React.CSSProperties> = {
   inputInline: { width: '100%', border: '1px solid #ddd', borderRadius: 4, padding: '0.45rem 0.65rem', fontSize: '0.88rem', fontFamily: 'inherit' },
   section: { borderTop: '1px solid #f0f0f0', paddingTop: '1rem', marginTop: '1rem' },
   sectionTitle: { fontSize: '0.8rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#888', marginBottom: '0.6rem' },
-  msgItem: { background: '#fafafa', borderRadius: 4, padding: '0.65rem 0.8rem', marginBottom: 8 },
+  msgItem: { display: 'block', width: '100%', textAlign: 'left', background: '#fafafa', border: 'none', borderRadius: 4, padding: '0.65rem 0.8rem', marginBottom: 8, fontFamily: 'inherit', cursor: 'pointer' },
   msgSubject: { fontWeight: 500, fontSize: '0.88rem', marginBottom: 4 },
   msgBody: { fontSize: '0.84rem', color: '#444', marginBottom: 4 },
   msgDate: { fontSize: '0.75rem', color: '#999' },

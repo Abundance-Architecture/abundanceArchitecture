@@ -226,6 +226,8 @@ model OutboundEmail {
   status            EmailStatus      @default(QUEUED)
   resendId          String?          @unique @map("resend_id")
   error             String?
+  html              String? // content as sent (from 2026-12-13); null for newsletter copies (see the issue) and older rows
+  text              String?
   sourceSite        String           @map("source_site") // brand.siteKey of the sending site
   newsletterIssueId String?          @map("newsletter_issue_id")
   newsletterIssue   NewsletterIssue? @relation(fields: [newsletterIssueId], references: [id], onDelete: SetNull)

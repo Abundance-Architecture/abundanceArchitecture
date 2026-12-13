@@ -4,6 +4,7 @@ import * as EmailService from './EmailService';
 import * as ConversationService from './ConversationService';
 import { contactAck } from '../lib/email/templates';
 import { emailFromAddress } from '../lib/email/config';
+import { formatPhone } from '../lib/phone';
 
 // At most one acknowledgement per address per hour, however many messages arrive
 const ACK_WINDOW_MS = 60 * 60 * 1000;
@@ -29,7 +30,8 @@ async function sendAck(email: string, personId: string) {
 
 /** Contact form → new OPEN conversation in the admin Inbox, acknowledgement to sender, notice to admin. */
 export async function createMessage(input: ContactInput) {
-  const { name, email, phone, subject, message } = input;
+  const { name, email, subject, message } = input;
+  const phone = formatPhone(input.phone) ?? undefined;
 
   const person = await upsertPerson(email, name, phone);
 
