@@ -20,15 +20,16 @@ export const brand = {
   notifyFrom: 'Abundance Architecture <notify@abundancearchitecture.world>',
 
   /**
-   * Addresses that receive into the admin Inbox and can send from it. `key` is the local part.
-   * The first is the site address (its sender follows EMAIL_FROM). `personal` mailboxes send without
-   * the reply+c- Reply-To, so recipients see the real address; replies thread via In-Reply-To.
-   * Every key must also be in the Worker's APP_LOCAL_PARTS, and needs a signature setting
-   * (`inbox.signature` for the first, `inbox.signature.<key>` for the rest) in lib/settings.ts.
+   * SEED ONLY: the mailboxes created on a fresh database (MailboxService.init). After that, mailboxes live
+   * in the `mailbox` table and are managed in admin → Settings → Mailboxes. The first is the site address
+   * (default; its sender follows EMAIL_FROM). `personal` mailboxes are owned by the first admin Person.
+   * A saved legacy signature setting (`inbox.signature`, `inbox.signature.<key>`) wins over `signature` here.
+   * With no admin Person yet, a `personal` seed is created as Shared (change it in Settings → Mailboxes).
+   * The Worker's APP_LOCAL_PARTS must list these keys until it passes all mail (email v2 part 2a).
    */
   mailboxes: [
-    { key: 'hello', name: 'Abundance Architecture', personal: false },
-    { key: 'karl', name: 'Karl Zimmer', personal: true },
+    { key: 'hello', name: 'Abundance Architecture', personal: false, signature: '— [Abundance Architecture](https://abundancearchitecture.world)' },
+    { key: 'karl', name: 'Karl Zimmer', personal: true, signature: 'Karl Zimmer\n[Abundance Architecture](https://abundancearchitecture.world)' },
   ],
 
   /** Newsletter list the home-page subscribe form joins. Created by migration; upserted at runtime too */

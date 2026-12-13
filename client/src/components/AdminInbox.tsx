@@ -12,7 +12,7 @@ type Channel = 'CONTACT_FORM' | 'EMAIL' | 'NEWSLETTER_REPLY' | 'COMPOSED';
 
 interface Summary { open: number; waiting: number; closed: number; unread: number }
 
-export interface Mailbox { key: string; address: string; name: string; personal: boolean; isDefault: boolean; open: number }
+export interface Mailbox { key: string; address: string; name: string; personal: boolean; active: boolean; isDefault: boolean; open: number }
 
 interface ListItem {
   id: string;
@@ -177,7 +177,7 @@ export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: S
             <select value={mailbox} onChange={(e) => pickMailbox(e.target.value)} style={styles.select} title="Mailbox">
               <option value="">All mailboxes</option>
               {mailboxes.map((m) => (
-                <option key={m.key} value={m.key}>{m.address}{m.open ? ` (${m.open})` : ''}</option>
+                <option key={m.key} value={m.key}>{m.address}{m.active ? '' : ' (off)'}{m.open ? ` (${m.open})` : ''}</option>
               ))}
             </select>
           )}
@@ -527,9 +527,10 @@ interface GroupSummary { id: string; name: string; memberCount: number }
 interface GroupDetail { id: string; name: string; members: { id: string; name: string | null; email: string }[] }
 
 /** New email → new conversation. Also used inside Groups (prefilled group) and People (prefilled To). */
-export function Compose({ mailboxes, initialGroupId = null, initialTo = [], onCancel, onSent }: {
+export function Compose({ mailboxes: allBoxes, initialGroupId = null, initialTo = [], onCancel, onSent }: {
   mailboxes: Mailbox[]; initialGroupId?: string | null; initialTo?: string[]; onCancel: () => void; onSent: (id: string) => void;
 }) {
+  const mailboxes = allBoxes.filter((m) => m.active); // switched-off mailboxes can't send
   // Always start from the Default From setting (not the Inbox's mailbox filter), so the sender is predictable
   const defaultBox = mailboxes.find((m) => m.isDefault) ?? mailboxes[0];
   const [from, setFrom] = useState(defaultBox?.key ?? '');

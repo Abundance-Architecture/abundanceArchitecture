@@ -37,7 +37,8 @@ HealthUnveiled.world — together the Future of Abundance (FoA) suite.
 - Single-user mailboxes (PR #28, 2026-10-08, prod-verified by Karl): `karl@` receives into the admin Inbox and
   sends from it (Compose From picker, per-mailbox signature, mailbox filter). Registry `brand.mailboxes`;
   `Conversation.mailbox`. Worker deployed with `APP_LOCAL_PARTS = "hello,karl"`. Adding a mailbox = brand.ts +
-  signature setting + Worker var, deploying the app before the Worker
+  signature setting + Worker var, deploying the app before the Worker. (Email v2 part 2, on its branch: mailboxes
+  move to the `mailbox` table, managed in Settings → Mailboxes; the Worker var stays needed until Worker v2)
 
 **URGENT, in flight: Railway security incident (2026-10-21).** Railway disclosed that customer environment
 variables were decrypted; every secret in every Railway project is presumed exposed. Contained 2026-10-22
@@ -51,8 +52,9 @@ post-incident review Karl wants to do.
   prod: default From + conversation titles → inbound routing (Worker passes all mail, mailboxes in DB,
   Unrouted/Spam) → HTML display + rich compose → attachments in/out → AI spam screening. Branch `feat/email-v2`.
   Karl wants to discuss the multi-mailbox DB design before part 2 is built. **Part 1 (+ People view of
-  conversations/emails, selection style, phone format) SHIPPED to prod 2026-12-13 (PR #33). Next: the
-  multi-mailbox design talk, then part 2 on `feat/email-v2-part2`. Start from "Resume here" in the wip file**
+  conversations/emails, selection style, phone format) SHIPPED to prod 2026-12-13 (PR #33). Mailbox design agreed
+  2026-12-13; mailboxes-in-DB built on `feat/email-v2-part2` (with Groups/People compose), awaiting Karl's staging
+  test. Next: part 2a (folders, Unrouted/Spam, Worker v2). Start from "Resume here" in the wip file**
 - **Site draft (PAUSED 2026-12-12):** the concept will change a lot now that conversations move to the
   knowledge commons. Code and its docs (`docs/wip/site-draft.md`, `docs/wip/site-draft/`, `content/`) stay on
   branch `feat/site-draft` only; never merge it. Staging no longer needs to serve the draft (Karl: review link

@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import AdminEmail from './AdminEmail';
+import AdminMailboxes from './AdminMailboxes';
 
 type SettingType = 'text' | 'multiline' | 'number' | 'select';
 
@@ -21,7 +22,7 @@ interface Setting {
 }
 
 export default function AdminSettings() {
-  const [view, setView] = useState<'general' | 'email'>('general');
+  const [view, setView] = useState<'general' | 'mailboxes' | 'email'>('general');
 
   return (
     <div>
@@ -32,11 +33,14 @@ export default function AdminSettings() {
         <button onClick={() => setView('general')} style={{ ...styles.tab, ...(view === 'general' ? styles.tabActive : {}) }}>
           General
         </button>
+        <button onClick={() => setView('mailboxes')} style={{ ...styles.tab, ...(view === 'mailboxes' ? styles.tabActive : {}) }}>
+          Mailboxes
+        </button>
         <button onClick={() => setView('email')} style={{ ...styles.tab, ...(view === 'email' ? styles.tabActive : {}) }}>
           Email delivery
         </button>
       </div>
-      {view === 'general' ? <GeneralSettings /> : <AdminEmail />}
+      {view === 'general' ? <GeneralSettings /> : view === 'mailboxes' ? <AdminMailboxes /> : <AdminEmail />}
     </div>
   );
 }

@@ -11,6 +11,8 @@ import subscriptionRouter from './routes/subscription';
 import emailRouter from './routes/email';
 import newsletterRouter from './routes/newsletter';
 import settingsRouter from './routes/settings';
+import mailboxesRouter from './routes/mailboxes';
+import * as MailboxService from './services/MailboxService';
 import inboxRouter from './routes/inbox';
 import docsRouter from './routes/docs';
 import groupsRouter from './routes/groups';
@@ -57,6 +59,7 @@ app.use('/api/analytics', analyticsRouter);
 app.use('/api/email', emailRouter);
 app.use('/api/newsletter', newsletterRouter);
 app.use('/api/settings', settingsRouter);
+app.use('/api/mailboxes', mailboxesRouter);
 app.use('/api/inbox', inboxRouter);
 app.use('/api/docs', docsRouter);
 app.use('/api/groups', groupsRouter);
@@ -88,7 +91,15 @@ app.get(['/admin', '/admin/*path'], (_req: Request, res: Response) => {
   res.sendFile(path.join(__dirname, '..', '..', 'public', 'admin', 'index.html'));
 });
 
-app.listen(port, () => {
-  console.log(`Server listening on port ${port}`);
-  startNewsletterQueue();
-});
+// Mailboxes load from the database before any request can need them (inbound mail, Compose, settings)
+MailboxService.init()
+  .then(() => {
+    app.listen(port, () => {
+      console.log(`Server listening on port ${port}`);
+      startNewsletterQueue();
+    });
+  })
+  .catch((err) => {
+    console.error('[startup] loading mailboxes failed:', err);
+    process.exit(1);
+  });

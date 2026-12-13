@@ -4,7 +4,7 @@
 tested on Railway `staging` (repointed from the paused site draft) before prod. Reference implementation for
 HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guide current.*
 
-## Resume here (end of 2026-12-12)
+## Resume here (updated 2026-12-13)
 
 **Where we are:** part 1 is built and pushed on `feat/email-v2` (commit `cbcc3b7`). Docs PR #32 (shared docs to
 `main`) is open, not merged; `feat/email-v2` is branched from it, so it contains #32's commits.
@@ -25,8 +25,10 @@ HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guid
 2. ☑ **Part 1 shipped to production 2026-12-13** (PR #33, also merged #32). Both migrations applied, site + admin
    up. ☐ Karl: set Default From = karl@ on prod. (`contact_message` dropped; its 4 rows were already conversations)
    Part 2 works on branch `feat/email-v2-part2`; repoint staging to it when there's something to test
-3. **Talk with Karl about the multi-mailbox DB design before building part 2** (include per-recipient delivery
-   status, see "Message model" under Part 1)
+3. ☑ Mailbox design agreed with Karl (2026-12-13, §2 below). ☑ Mailboxes in the DB built (2b core, §2 "Built").
+   ☐ Karl: repoint staging to `feat/email-v2-part2` and test Groups/People compose + Settings → Mailboxes
+   ☐ Next to build: 2a (folders, Unrouted/Spam, Worker v2), then the rest of 2b. ☐ Check whether Resend reports
+   per-recipient delivery
 4. Optional: rename the staging host `draft.` → `staging.abundancearchitecture.world`
 
 **Copying prod → staging DB (worked 2026-12-12):** use the Bash tool (PowerShell redirection re-encodes files),
@@ -210,7 +212,28 @@ model Mailbox {
 
 Seed: `hello` (SHARED, default), `karl` (PERSONAL, owner = Karl's admin Person).
 
-- Migration seeds `hello` (default) and `karl` from `brand.mailboxes`, copying the existing
+**Built 2026-12-13 (branch `feat/email-v2-part2`, not yet on staging):**
+- Migration `20261213181335_mailboxes` creates the table only. Seeding runs at startup in `MailboxService.init()`
+  (before `app.listen`) when the site has no mailboxes: from `brand.mailboxes`, signature = the saved legacy
+  `inbox.signature` / `inbox.signature.<key>` setting if any, else brand's. PERSONAL owner = the oldest admin
+  Person; with no admin yet it seeds as SHARED and logs a warning
+- `lib/email/mailboxes.ts` is an in-memory cache reloaded on every MailboxService write (one app instance per
+  environment; a hand edit in the DB shows after restart). `mailboxes()` = active, `allMailboxes()`,
+  `isActiveMailboxKey`, `sendingMailbox(key)` (switched off → default)
+- The default (site) mailbox: address follows `EMAIL_FROM`, From name from the DB; must stay SHARED and active.
+  Moving "default" to another mailbox isn't offered (Compose's default is the separate `inbox.defaultFrom` setting)
+- Keys are fixed once created. Reserved: reply, notify, dmarc, postmaster, abuse, noreply, no-reply,
+  mailer-daemon, bounce(s)
+- `notifyEmail` per mailbox → `notifyAdmin(…, { to })`
+- Signature settings removed from the registry (rows stay in `setting`, unused after seeding). `inbox.defaultFrom`
+  choices are live (`choices()` in the registry → `resolveDefinition`)
+- Admin: `/api/mailboxes` (GET list + owners + domain, POST, PATCH), Settings → Mailboxes tab. Inbox mailbox list
+  includes switched-off mailboxes that hold conversations (filter only, marked "(off)"); Compose sends from active
+- Local checks 22/22 (seed, idempotent, every rule, cache, live select choices)
+- Still to do in 2b: "Create mailbox from this address" (needs Unrouted, so with 2a); multi-mailbox inbound filing
+  (decision 3); remove `APP_LOCAL_PARTS` (with Worker v2); porting guide
+
+- Original plan: migration seeds `hello` (default) and `karl` from `brand.mailboxes`, copying the existing
   `inbox.signature` / `inbox.signature.karl` settings into `signature`. `brand.mailboxes` then becomes the
   seed for a fresh site only (porting), not the runtime source
 - `lib/email/mailboxes.ts` keeps its API (`mailboxes()`, `mailboxByKey()`, `mailboxForRecipient()`…) but reads

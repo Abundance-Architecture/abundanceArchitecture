@@ -199,17 +199,18 @@ export async function handleInbound(p: InboundPayload): Promise<InboundResult> {
 
   if (!automated) {
     const who = fromName ? `${fromName} <${fromEmail}>` : fromEmail;
+    const box = mailboxByKey(updated.mailbox);
     EmailService.notifyAdmin({
       type: issue || newsletter ? 'Newsletter Reply' : 'Email',
       title: issue ? `${issue.subject} — ${fromName ?? fromEmail}` : `${subject} — ${fromName ?? fromEmail}`,
       rows: [
         ['From', who],
-        ['Mailbox', mailboxByKey(updated.mailbox).address],
+        ['Mailbox', box.address],
         ['To', p.recipient],
         ...(p.attachments.length ? ([['Attachments', p.attachments.map((a) => a.filename ?? 'unnamed').join(', ')]] as [string, string][]) : []),
       ],
       body: text.slice(0, 4000),
-    }, { replyTo: fromEmail });
+    }, { replyTo: fromEmail, to: box.notifyEmail });
   }
 
   console.log(`[inbound] ${created ? 'new' : 'appended'} ${channel.toLowerCase()} from ${EmailService.maskEmail(fromEmail)}${automated ? ' (auto)' : ''}`);

@@ -12,7 +12,9 @@ import { groupExists } from './GroupService';
 import { getSetting } from './SettingsService';
 import { renderReply, replySubject } from '../lib/email/reply';
 import { emailFromAddress } from '../lib/email/config';
-import { Mailbox, defaultMailbox, isMailboxKey, mailboxByKey, mailboxes } from '../lib/email/mailboxes';
+import {
+  Mailbox, allMailboxes, defaultMailbox, isActiveMailboxKey, isMailboxKey, mailboxByKey, mailboxes, sendingMailbox,
+} from '../lib/email/mailboxes';
 import { brand } from '../lib/brand';
 
 export class ConversationError extends Error {
@@ -135,12 +137,16 @@ export async function summary(mailbox?: string) {
 /** The mailbox Compose sends from when none is picked: the `inbox.defaultFrom` setting. */
 export async function composeDefaultMailbox(): Promise<Mailbox> {
   const key = await getSetting('inbox.defaultFrom');
-  return isMailboxKey(key) ? mailboxByKey(key) : defaultMailbox();
+  return isActiveMailboxKey(key) ? mailboxByKey(key) : defaultMailbox();
 }
 
-/** Mailboxes for the Inbox UI (filter + Compose From), with open counts. */
+/**
+ * Mailboxes for the Inbox UI, with open counts: every active one (Compose From + filter), plus switched-off
+ * ones that still hold conversations (filter only; `active: false`).
+ */
 export async function listMailboxes() {
-  const [open, composeDefault] = await Promise.all([
+  const [byMailbox, open, composeDefault] = await Promise.all([
+    prisma.conversation.groupBy({ by: ['mailbox'], _count: { _all: true } }),
     prisma.conversation.groupBy({
       by: ['mailbox'],
       where: { status: ConversationStatus.OPEN },
@@ -148,11 +154,13 @@ export async function listMailboxes() {
     }),
     composeDefaultMailbox(),
   ]);
-  return mailboxes().map(({ key, address, name, personal }) => ({
-    key, address, name, personal,
-    isDefault: key === composeDefault.key,
-    open: open.find((g) => g.mailbox === key)?._count._all ?? 0,
-  }));
+  return allMailboxes()
+    .filter((m) => m.active || byMailbox.some((g) => g.mailbox === m.key))
+    .map(({ key, address, name, personal, active }) => ({
+      key, address, name, personal, active,
+      isDefault: key === composeDefault.key,
+      open: open.find((g) => g.mailbox === key)?._count._all ?? 0,
+    }));
 }
 
 // ─── Detail ───────────────────────────────────────────────────────────────────
@@ -222,7 +230,7 @@ function parseList(v: unknown): string[] {
 }
 
 function isOurAddress(address: string): boolean {
-  return address.endsWith(`@${brand.domain}`) || mailboxes().some((m) => m.address === address);
+  return address.endsWith(`@${brand.domain}`) || allMailboxes().some((m) => m.address === address);
 }
 
 /** Validates and de-duplicates To/CC/BCC (an address appears once, in the first list it's in). */
@@ -292,8 +300,7 @@ async function sendOutbound(opts: {
   references?: string | null;
 }) {
   const { to, cc, bcc } = opts.recipients;
-  const signature = await getSetting(opts.mailbox.signatureKey);
-  const { html, text } = renderReply({ body: opts.body, signature, quoted: opts.quoted });
+  const { html, text } = renderReply({ body: opts.body, signature: opts.mailbox.signature || null, quoted: opts.quoted });
   const headers: Record<string, string> = {};
   if (opts.inReplyTo) headers['In-Reply-To'] = opts.inReplyTo;
   if (opts.references) headers['References'] = opts.references;
@@ -371,7 +378,7 @@ export async function reply(id: string, input: ReplyInput) {
 
   await sendOutbound({
     conversationId: id,
-    mailbox: mailboxByKey(conv.mailbox),
+    mailbox: sendingMailbox(conv.mailbox), // a switched-off mailbox's threads answer from the default
     personId: conv.personId,
     recipients,
     subject: replySubject(conv.subject),
@@ -402,7 +409,7 @@ export interface ComposeInput extends RecipientsInput {
 export async function compose(input: ComposeInput) {
   const subject = input.subject?.trim() ?? '';
   const body = input.body ?? '';
-  if (input.from !== undefined && !isMailboxKey(input.from)) throw new ConversationError('Unknown From address');
+  if (input.from !== undefined && !isActiveMailboxKey(input.from)) throw new ConversationError('Unknown or switched-off From address');
   const recipients = cleanRecipients(input);
   if (!subject) throw new ConversationError('Subject is required');
   if (!body.trim()) throw new ConversationError('Write a message first');

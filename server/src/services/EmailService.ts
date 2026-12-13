@@ -286,8 +286,9 @@ export function maskEmail(email: string): string {
  * subscriber-facing hello@ address). replyTo = the person the notice is about, so
  * replying from the inbox reaches them. No-op if ADMIN_NOTIFY_EMAIL is unset.
  */
-export function notifyAdmin(notice: NoticeInput, options: { replyTo?: string } = {}): void {
-  const to = adminNotifyEmail();
+/** Sends an `[AA …]` notice to ADMIN_NOTIFY_EMAIL, or to `options.to` (a mailbox's own notify address). */
+export function notifyAdmin(notice: NoticeInput, options: { replyTo?: string; to?: string | null } = {}): void {
+  const to = options.to || adminNotifyEmail();
   if (!to) return;
   send({
     ...adminNotice(notice),
