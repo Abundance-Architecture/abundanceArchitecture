@@ -5,7 +5,6 @@ import AdminLayout from './components/AdminLayout';
 import type { Tab } from './components/AdminLayout';
 import AdminPeople from './components/AdminPeople';
 import AdminInbox from './components/AdminInbox';
-import type { ComposeRequest } from './components/AdminInbox';
 import AdminGroups from './components/AdminGroups';
 import AdminAnalytics from './components/AdminAnalytics';
 import AdminSettings from './components/AdminSettings';
@@ -20,8 +19,6 @@ export default function App() {
   const [tab, setTab] = useState<Tab>('analytics');
   // Inbox nav badge = conversations that need a response (Open)
   const [openCount, setOpenCount] = useState(0);
-  // "Email this group" (Groups) → Inbox opens Compose with the members
-  const [composeRequest, setComposeRequest] = useState<ComposeRequest | null>(null);
 
   useEffect(() => {
     tryRestoreSession().then((ok) => {
@@ -39,7 +36,6 @@ export default function App() {
   }, [authed]);
 
   const onInboxSummary = useCallback((s: InboxSummary) => setOpenCount(s.open), []);
-  const clearComposeRequest = useCallback(() => setComposeRequest(null), []);
 
   if (checking) return null;
 
@@ -51,9 +47,8 @@ export default function App() {
     <AdminLayout activeTab={tab} onTabChange={setTab} unreadCount={openCount}>
       {tab === 'analytics' && <AdminAnalytics />}
       {tab === 'people' && <AdminPeople />}
-      {tab === 'groups' && <AdminGroups onEmailGroup={(groupId) => { setComposeRequest({ groupId }); setTab('inbox'); }} />}
-      {tab === 'inbox' && <AdminInbox onSummaryChange={onInboxSummary}
-        composeRequest={composeRequest} onComposeRequestHandled={clearComposeRequest} />}
+      {tab === 'groups' && <AdminGroups />}
+      {tab === 'inbox' && <AdminInbox onSummaryChange={onInboxSummary} />}
       {tab === 'newsletter' && <AdminNewsletter />}
       {tab === 'documents' && <AdminDocs />}
       {tab === 'settings' && <AdminSettings />}

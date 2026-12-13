@@ -3,11 +3,15 @@ import { apiFetch } from '../api';
 import NewsletterInvite from './NewsletterInvite';
 import { conversationTitle } from '../conversationTitle';
 import { formatPhone } from '../phone';
-import { Thread, Mailbox } from './AdminInbox';
+import { Thread, Compose, Mailbox } from './AdminInbox';
 import EmailView from './EmailView';
 
-/** What the right pane shows: the person, or one of their conversations / sent emails (with a way back). */
-type PaneView = { kind: 'person' } | { kind: 'conversation'; id: string } | { kind: 'email'; id: string };
+/** What the right pane shows: the person, one of their conversations / sent emails, or a new email to them. */
+type PaneView = { kind: 'person' } | { kind: 'conversation'; id: string } | { kind: 'email'; id: string } | { kind: 'compose' };
+
+const PANE_LABEL: Record<Exclude<PaneView['kind'], 'person'>, string> = {
+  conversation: 'Conversation', email: 'Sent email', compose: 'New email',
+};
 
 interface Newsletter {
   active: boolean;
@@ -98,10 +102,12 @@ export default function AdminPeople() {
     setSelected(await apiFetch<Person>(`/api/people/${selected.id}`));
   }
 
-  async function openConversation(id: string) {
-    if (!mailboxes.length) setMailboxes(await apiFetch<Mailbox[]>('/api/inbox/mailboxes'));
-    setView({ kind: 'conversation', id });
+  async function openPane(next: Exclude<PaneView, { kind: 'person' }>) {
+    if (!mailboxes.length && next.kind !== 'email') setMailboxes(await apiFetch<Mailbox[]>('/api/inbox/mailboxes'));
+    setView(next);
   }
+
+  const openConversation = (id: string) => openPane({ kind: 'conversation', id });
 
   async function saveEdit() {
     if (!selected) return;
@@ -174,17 +180,20 @@ export default function AdminPeople() {
         </div>
 
         {selected && view.kind !== 'person' && (
-          <div key={view.id} style={styles.detail}>
+          <div key={view.kind === 'compose' ? 'compose' : view.id} style={styles.detail}>
             <div style={styles.backBar}>
               <button onClick={() => { setView({ kind: 'person' }); refreshSelected(); }} style={styles.backBtn}>
                 ← {selected.name || selected.email}
               </button>
-              <span style={styles.backWhat}>{view.kind === 'conversation' ? 'Conversation' : 'Sent email'}</span>
+              <span style={styles.backWhat}>{PANE_LABEL[view.kind]}</span>
             </div>
             {view.kind === 'conversation' ? (
               <Thread key={view.id} id={view.id} showSidebar={false} mailboxes={mailboxes} onChanged={() => {}} />
-            ) : (
+            ) : view.kind === 'email' ? (
               <EmailView key={view.id} id={view.id} onOpenConversation={openConversation} />
+            ) : (
+              <Compose mailboxes={mailboxes} initialTo={[selected.email]} onCancel={() => setView({ kind: 'person' })}
+                onSent={async (id) => { await refreshSelected(); setView({ kind: 'conversation', id }); }} />
             )}
           </div>
         )}
@@ -209,7 +218,10 @@ export default function AdminPeople() {
                     <button onClick={() => setEditing(false)} style={styles.btnSm}>Cancel</button>
                   </>
                 ) : (
-                  <button onClick={() => setEditing(true)} style={styles.btnSm}>Edit</button>
+                  <>
+                    <button onClick={() => openPane({ kind: 'compose' })} style={styles.btnPrimary}>New email</button>
+                    <button onClick={() => setEditing(true)} style={styles.btnSm}>Edit</button>
+                  </>
                 )}
                 <button onClick={() => deletePerson(selected.id)} style={styles.btnDanger}>Delete</button>
               </div>

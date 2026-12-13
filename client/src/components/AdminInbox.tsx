@@ -105,13 +105,7 @@ function useWide(minWidth: number) {
   return wide;
 }
 
-export interface ComposeRequest { groupId: string }
-
-export default function AdminInbox({ onSummaryChange, composeRequest, onComposeRequestHandled }: {
-  onSummaryChange: (s: Summary) => void;
-  composeRequest?: ComposeRequest | null; // e.g. "Email this group" from Groups
-  onComposeRequestHandled?: () => void;
-}) {
+export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: Summary) => void }) {
   const [filter, setFilter] = useState<Filter>('open');
   const [mailbox, setMailbox] = useState(''); // '' = all mailboxes
   const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
@@ -119,8 +113,7 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
   const [items, setItems] = useState<ListItem[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [composing, setComposing] = useState(!!composeRequest);
-  const [composeGroupId] = useState(composeRequest?.groupId ?? null);
+  const [composing, setComposing] = useState(false);
   const [loading, setLoading] = useState(true);
   const searchTimer = useRef<number | undefined>(undefined);
   const showSidebar = useWide(1280);
@@ -146,9 +139,6 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
   useEffect(() => {
     Promise.all([loadList('open', '', ''), refreshSummary('')]).finally(() => setLoading(false));
   }, [loadList, refreshSummary]);
-
-  // The request was consumed into initial state; clear it so revisiting Inbox doesn't reopen Compose
-  useEffect(() => { if (composeRequest) onComposeRequestHandled?.(); }, [composeRequest, onComposeRequestHandled]);
 
   useEffect(() => {
     window.clearTimeout(searchTimer.current);
@@ -238,7 +228,7 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
 
         <div style={styles.threadPane}>
           {composing ? (
-            <Compose mailboxes={mailboxes} initialGroupId={composeGroupId} onCancel={() => setComposing(false)}
+            <Compose mailboxes={mailboxes} onCancel={() => setComposing(false)}
               onSent={async (id) => { setComposing(false); setFilter('waiting'); await afterChange(id); }} />
           ) : selectedId ? (
             <Thread key={selectedId} id={selectedId} onChanged={() => afterChange()} showSidebar={showSidebar}
@@ -536,13 +526,14 @@ function SidebarPortal({ slot, children }: { slot: HTMLElement; children: React.
 interface GroupSummary { id: string; name: string; memberCount: number }
 interface GroupDetail { id: string; name: string; members: { id: string; name: string | null; email: string }[] }
 
-function Compose({ mailboxes, initialGroupId, onCancel, onSent }: {
-  mailboxes: Mailbox[]; initialGroupId: string | null; onCancel: () => void; onSent: (id: string) => void;
+/** New email → new conversation. Also used inside Groups (prefilled group) and People (prefilled To). */
+export function Compose({ mailboxes, initialGroupId = null, initialTo = [], onCancel, onSent }: {
+  mailboxes: Mailbox[]; initialGroupId?: string | null; initialTo?: string[]; onCancel: () => void; onSent: (id: string) => void;
 }) {
   // Always start from the Default From setting (not the Inbox's mailbox filter), so the sender is predictable
   const defaultBox = mailboxes.find((m) => m.isDefault) ?? mailboxes[0];
   const [from, setFrom] = useState(defaultBox?.key ?? '');
-  const [to, setTo] = useState<string[]>([]);
+  const [to, setTo] = useState<string[]>(initialTo);
   const [cc, setCc] = useState<string[]>([]);
   const [bcc, setBcc] = useState<string[]>([]);
   const [showCopies, setShowCopies] = useState(false);
