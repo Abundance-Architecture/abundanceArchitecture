@@ -206,7 +206,7 @@ const styles: Record<string, React.CSSProperties> = {
   count: { fontSize: '0.75rem', color: '#888', marginLeft: 4 },
   tabs: { display: 'flex', gap: 4, borderBottom: '1px solid #e5e5e5', marginBottom: '1rem' },
   tab: { background: 'transparent', border: 'none', borderBottom: '2px solid transparent', padding: '0.5rem 0.9rem', fontSize: '0.85rem', color: '#777', cursor: 'pointer', marginBottom: -1 },
-  tabActive: { color: '#1a1917', borderBottomColor: '#2d4a2d', fontWeight: 500 },
+  tabActive: { color: '#1a1917', borderBottom: '2px solid #2d4a2d', fontWeight: 500 }, // full shorthand: see AdminInbox
   tableWrap: { background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, overflowX: 'auto' },
   table: { width: '100%', borderCollapse: 'collapse', fontSize: '0.84rem' },
   th: { textAlign: 'left', padding: '0.6rem 0.85rem', fontSize: '0.72rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#888', borderBottom: '1px solid #eee' },

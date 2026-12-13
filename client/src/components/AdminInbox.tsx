@@ -673,7 +673,9 @@ const styles: Record<string, React.CSSProperties> = {
   mailboxBadge: { borderRadius: 3, fontSize: '0.66rem', fontWeight: 600, padding: '1px 6px', background: '#eef0f4', color: '#4a5568' },
   tabs: { display: 'flex', gap: 4, borderBottom: '1px solid #e5e5e5', marginBottom: '0.75rem' },
   tab: { background: 'transparent', border: 'none', borderBottom: '2px solid transparent', padding: '0.45rem 0.85rem', fontSize: '0.85rem', color: '#777', cursor: 'pointer', marginBottom: -1 },
-  tabActive: { color: '#1a1917', borderBottomColor: '#2d4a2d', fontWeight: 500 },
+  // Full borderBottom, never just borderBottomColor: React clears a removed longhand to the default
+  // (currentColor), which left a grey underline on every previously active tab
+  tabActive: { color: '#1a1917', borderBottom: '2px solid #2d4a2d', fontWeight: 500 },
   tabCount: { marginLeft: 6, fontSize: '0.72rem', color: '#999' },
   panes: { display: 'grid', gap: '0.9rem', flex: 1, minHeight: 0 },
   list: { overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, paddingRight: 2 },

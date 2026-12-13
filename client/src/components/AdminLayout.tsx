@@ -70,7 +70,7 @@ const styles: Record<string, React.CSSProperties> = {
   siteLabel: { fontSize: '0.7rem', color: 'rgba(255,255,255,0.38)', marginTop: 3, textTransform: 'uppercase', letterSpacing: '0.08em' },
   navItems: { display: 'flex', flexDirection: 'column' },
   navItem: { display: 'flex', alignItems: 'center', width: '100%', background: 'transparent', border: 'none', borderLeft: '3px solid transparent', color: 'rgba(255,255,255,0.5)', padding: '0.7rem 1.25rem', fontSize: '0.85rem', fontWeight: 500, cursor: 'pointer', textAlign: 'left' as const },
-  navItemActive: { color: 'white', background: 'rgba(255,255,255,0.07)', borderLeftColor: '#6a9e6a' },
+  navItemActive: { color: 'white', background: 'rgba(255,255,255,0.07)', borderLeft: '3px solid #6a9e6a' }, // full shorthand: see AdminInbox tabActive
   badge: { marginLeft: 'auto', background: '#c44', color: 'white', borderRadius: 10, fontSize: '0.68rem', fontWeight: 700, padding: '1px 6px' },
   logout: { width: '100%', background: 'transparent', border: 'none', borderTop: '1px solid rgba(255,255,255,0.08)', color: 'rgba(255,255,255,0.38)', padding: '1rem 1.25rem', fontSize: '0.8rem', cursor: 'pointer', textAlign: 'left' as const },
   main: { flex: 1, padding: '2rem', minWidth: 0, overflowY: 'auto' },
