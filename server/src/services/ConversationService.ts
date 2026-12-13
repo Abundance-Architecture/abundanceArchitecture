@@ -299,6 +299,10 @@ export async function markSpam(id: string, wholeDomain: boolean, adminId?: strin
   const conv = await findForMove(id);
   const sender = await firstSender(id);
   if (!sender) throw new ConversationError('Only conversations someone sent us can be marked as spam');
+  const domain = sender.fromEmail.split('@')[1] ?? '';
+  if (wholeDomain && SenderRuleService.isSharedDomain(domain)) {
+    throw new ConversationError(`${domain} is used by millions of people, so it can’t be blocked as a whole. Block just this sender instead.`);
+  }
   const rule = await SenderRuleService.setRule(SenderRuleKind.BLOCK, sender.fromEmail, wholeDomain, adminId);
   await prisma.conversation.update({
     where: { id },
@@ -307,7 +311,21 @@ export async function markSpam(id: string, wholeDomain: boolean, adminId?: strin
       screening: manualScreening('spam', `Marked as spam${rule ? ` (${rule.pattern} blocked)` : ''}`, routeFor(conv).folder),
     },
   });
-  return getConversation(id, false);
+
+  // The block also covers mail already waiting in Unrouted. Inbox conversations stay put: they were accepted,
+  // and a block shouldn't quietly pull a real conversation out of the Inbox
+  const fromMatch = { messages: { some: { direction: MessageDirection.INBOUND, fromEmail: SenderRuleService.senderFilter(sender.fromEmail, wholeDomain) } } };
+  const [swept, leftInInbox] = await Promise.all([
+    prisma.conversation.updateMany({
+      where: { id: { not: id }, folder: ConversationFolder.UNROUTED, ...fromMatch },
+      data: {
+        folder: ConversationFolder.SPAM,
+        screening: manualScreening('spam', `Blocked sender${rule ? ` (${rule.pattern})` : ''}`, ConversationFolder.UNROUTED),
+      },
+    }),
+    prisma.conversation.count({ where: { id: { not: id }, folder: ConversationFolder.INBOX, ...fromMatch } }),
+  ]);
+  return { ...(await getConversation(id, false)), alsoMoved: swept.count, leftInInbox };
 }
 
 /** Move an Unrouted conversation into the Inbox (under its address's mailbox if there is one now, else the default). */

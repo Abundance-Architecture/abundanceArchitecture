@@ -374,17 +374,26 @@ function FolderBar({ detail, onMoved }: { detail: Detail; onMoved: (d: Detail) =
   const [wholeDomain, setWholeDomain] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
   const sender = detail.messages.find((m) => m.direction === 'INBOUND')?.fromEmail;
   const domain = sender?.split('@')[1];
+  const sharedDomain = !!domain && SHARED_DOMAINS.has(domain);
 
   async function act(path: string, body?: object) {
     setBusy(true);
     setError(null);
+    setDone(null);
     try {
-      onMoved(await apiFetch<Detail>(`/api/inbox/conversations/${detail.id}/${path}`, {
+      const d = await apiFetch<Detail & { alsoMoved?: number; leftInInbox?: number }>(`/api/inbox/conversations/${detail.id}/${path}`, {
         method: 'POST', body: JSON.stringify(body ?? {}),
-      }));
+      });
+      const parts: string[] = [];
+      if (d.alsoMoved) parts.push(`${d.alsoMoved} more Unrouted conversation${d.alsoMoved === 1 ? '' : 's'} from the same sender${d.alsoMoved === 1 ? '' : 's'} moved to Spam`);
+      if (d.leftInInbox) parts.push(`${d.leftInInbox} Inbox conversation${d.leftInInbox === 1 ? '' : 's'} from them left in place (mark ${d.leftInInbox === 1 ? 'it' : 'each'} as spam yourself if needed)`);
+      setDone(parts.length ? `${parts.join('. ')}.` : null);
+      onMoved(d);
       setConfirmSpam(false);
+      setWholeDomain(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'That didn’t work');
     } finally {
@@ -396,8 +405,9 @@ function FolderBar({ detail, onMoved }: { detail: Detail; onMoved: (d: Detail) =
     <div style={styles.folderActions}>
       <span>Block {sender} from now on?</span>
       {domain && (
-        <label style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
-          <input type="checkbox" checked={wholeDomain} onChange={(e) => setWholeDomain(e.target.checked)} />
+        <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: sharedDomain ? '#aaa' : undefined }}
+          title={sharedDomain ? `${domain} is used by millions of people; only this sender can be blocked` : 'Also moves their waiting Unrouted mail to Spam'}>
+          <input type="checkbox" checked={wholeDomain} disabled={sharedDomain} onChange={(e) => setWholeDomain(e.target.checked)} />
           everyone at {domain}
         </label>
       )}
@@ -418,6 +428,7 @@ function FolderBar({ detail, onMoved }: { detail: Detail; onMoved: (d: Detail) =
         )}
         {spamConfirm}
         {error && <div style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</div>}
+        {done && <div style={styles.doneNote}>{done}</div>}
       </>
     );
   }
@@ -442,9 +453,17 @@ function FolderBar({ detail, onMoved }: { detail: Detail; onMoved: (d: Detail) =
       )}
       {spamConfirm}
       {error && <div style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</div>}
+      {done && <div style={styles.doneNote}>{done}</div>}
     </div>
   );
 }
+
+/** Mirrors SHARED_DOMAINS in server/src/services/SenderRuleService.ts (the server enforces it) */
+const SHARED_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'ymail.com',
+  'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.net', 'mail.com',
+  'yandex.com', 'zoho.com', 'fastmail.com', 'hey.com',
+]);
 
 /** Conversation name, click to rename. Clearing it shows the email subject again. */
 function EditableTitle({ detail, onSave }: { detail: Detail; onSave: (title: string) => Promise<void> }) {
@@ -882,6 +901,7 @@ const styles: Record<string, React.CSSProperties> = {
   folderBanner: { background: '#f4f6fa', border: '1px solid #dde3ee', borderRadius: 6, padding: '0.6rem 0.75rem', marginTop: '0.6rem', fontSize: '0.83rem', color: '#334', display: 'flex', flexDirection: 'column', gap: 8 },
   folderBannerSpam: { background: '#fbf1f1', border: '1px solid #efd5d5', color: '#533' },
   folderActions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.8rem', color: '#555' },
+  doneNote: { fontSize: '0.8rem', color: '#2d4a2d', background: '#eef4ee', borderRadius: 4, padding: '0.4rem 0.6rem' },
   btnDanger: { background: '#a33', color: 'white', border: 'none', borderRadius: 4, padding: '0.4rem 0.95rem', fontSize: '0.8rem', cursor: 'pointer' },
   panes: { display: 'grid', gap: '0.9rem', flex: 1, minHeight: 0 },
   list: { overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, paddingRight: 2 },

@@ -9,6 +9,23 @@ import { brand } from '../lib/brand';
 
 export type RuleMatch = { kind: SenderRuleKind; pattern: string } | null;
 
+/** Domains shared by millions of people: blocking one would block everyone using it */
+const SHARED_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'ymail.com',
+  'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.net', 'mail.com',
+  'yandex.com', 'zoho.com', 'fastmail.com', 'hey.com',
+]);
+
+export function isSharedDomain(domain: string): boolean {
+  return SHARED_DOMAINS.has(domain.toLowerCase());
+}
+
+/** Prisma filter for a sender address, or everyone at its domain */
+export function senderFilter(fromEmail: string, wholeDomain: boolean) {
+  const address = fromEmail.trim().toLowerCase();
+  return wholeDomain ? { endsWith: `@${domainOf(address)}` } : { equals: address };
+}
+
 function domainOf(email: string): string {
   return email.slice(email.lastIndexOf('@') + 1);
 }
