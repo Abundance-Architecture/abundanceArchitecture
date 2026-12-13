@@ -167,24 +167,48 @@ Cloudflare destination; `karl@` and `knowledgeScout@` re-tested and both arrive.
 
 ### 2. Mailboxes in the DB
 
+**Design decisions (Karl, 2026-12-13).** This email component is meant to be reused by the knowledge commons,
+which will have many users, so the model must work beyond a single admin.
+1. A mailbox is a record with a **kind**: `SHARED` (site address, e.g. `hello@`; anyone with access answers from
+   it), `PERSONAL` (one person's address, e.g. `karl@`; sends without the `reply+c-` Reply-To so people see the
+   real address), `AUTOMATED` (mail goes to software, e.g. `knowledgescout@` → the commons; defined now, built
+   when the commons needs it)
+2. **One PERSONAL mailbox per user for now** (Karl: "each user can only have one AA or commons email"). Enforced
+   in the service, not with a DB constraint, so it's a one-line change to lift. A user can access **many SHARED**
+   mailboxes. Access table (`MailboxAccess`: mailbox × person × role) arrives with accounts; default then: shared
+   visible to all admins, personal only to its owner. Nothing to build for access in part 2 (Karl is the only user)
+3. Mail addressed to several of our mailboxes at once is **one conversation** (inbound dedupes on Message-ID
+   already), filed under the PERSONAL mailbox if one is among the recipients, else the first; record all of our
+   addresses it was sent to
+4. Per-recipient delivery status: only if Resend reports delivery per recipient for multi-recipient sends
+   (**check before building**). If yes: `MessageRecipient` (message × address × to/cc/bcc × person × status)
+5. Retire = deactivate, never delete: conversations stay readable, no sending from it, new mail → Unrouted,
+   reactivate any time
+
 New model:
 
 ```prisma
+enum MailboxKind { SHARED PERSONAL AUTOMATED }
+
 model Mailbox {
-  id          String   @id @default(cuid())
-  siteKey     String   @map("site_key")
-  key         String   // local part, lowercase; stored on Conversation.mailbox (unchanged)
-  name        String   // display name in From
-  personal    Boolean  @default(false) // no reply+c- Reply-To (see brand.ts)
-  signature   String   @default("")
-  isDefault   Boolean  @default(false) @map("is_default") // the site address (hello@); exactly one
-  active      Boolean  @default(true)  // inactive: mail goes to Unrouted, hidden from Compose From
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id            String      @id @default(cuid())
+  siteKey       String      @map("site_key")
+  key           String      // local part, lowercase; stored on Conversation.mailbox (unchanged)
+  kind          MailboxKind @default(SHARED)
+  name          String      // display name in From
+  ownerId       String?     @map("owner_id") // Person; PERSONAL only, one PERSONAL per owner (service rule)
+  signature     String      @default("")
+  notifyEmail   String?     @map("notify_email") // where "[AA Email]" notices go; null = ADMIN_NOTIFY_EMAIL
+  isDefault     Boolean     @default(false) @map("is_default") // the site address (hello@); exactly one
+  active        Boolean     @default(true)  // inactive: mail goes to Unrouted, hidden from Compose From
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
   @@unique([siteKey, key])
   @@map("mailbox")
 }
 ```
+
+Seed: `hello` (SHARED, default), `karl` (PERSONAL, owner = Karl's admin Person).
 
 - Migration seeds `hello` (default) and `karl` from `brand.mailboxes`, copying the existing
   `inbox.signature` / `inbox.signature.karl` settings into `signature`. `brand.mailboxes` then becomes the
