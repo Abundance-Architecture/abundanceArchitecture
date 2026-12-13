@@ -174,7 +174,7 @@ export default function AdminPeople() {
         </div>
 
         {selected && view.kind !== 'person' && (
-          <div style={styles.detail}>
+          <div key={view.id} style={styles.detail}>
             <div style={styles.backBar}>
               <button onClick={() => { setView({ kind: 'person' }); refreshSelected(); }} style={styles.backBtn}>
                 ← {selected.name || selected.email}
@@ -190,7 +190,8 @@ export default function AdminPeople() {
         )}
 
         {selected && view.kind === 'person' && (
-          <div style={styles.detail}>
+          // keyed so each person opens scrolled to the top
+          <div key={selected.id} style={styles.detail}>
             <div style={styles.detailHeader}>
               <div>
                 {editing ? (
@@ -311,12 +312,13 @@ export default function AdminPeople() {
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  wrap: {},
-  toolbar: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem' },
+  // Fixed-height page (like the Inbox) so the list and the detail pane scroll on their own
+  wrap: { display: 'flex', flexDirection: 'column', height: 'calc(100vh - 4rem)' },
+  toolbar: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1.25rem', flexShrink: 0 },
   heading: { fontSize: '1.1rem', fontWeight: 600 },
   count: { fontSize: '0.85rem', fontWeight: 400, color: '#888', marginLeft: 6 },
-  layout: { display: 'flex', gap: '1.25rem', alignItems: 'flex-start' },
-  list: { flex: 1, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 },
+  layout: { display: 'flex', gap: '1.25rem', alignItems: 'flex-start', flex: 1, minHeight: 0 },
+  list: { flex: 1, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0, maxHeight: '100%', overflowY: 'auto', paddingRight: 4 },
   listNarrow: { maxWidth: 320 },
   card: { background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '0.85rem 1rem', cursor: 'pointer' },
   backBar: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid #f0f0f0', paddingBottom: '0.6rem', marginBottom: '0.9rem' },
@@ -332,7 +334,7 @@ const styles: Record<string, React.CSSProperties> = {
   emailStatus: { fontSize: '0.72rem', color: '#777', whiteSpace: 'nowrap' },
   badgeBlue: { background: '#e8f0f8', color: '#2850a0', borderRadius: 3, fontSize: '0.68rem', fontWeight: 600, padding: '1px 6px' },
   badgeGray: { background: '#eee', color: '#555', borderRadius: 3, fontSize: '0.68rem', fontWeight: 600, padding: '1px 6px' },
-  detail: { flex: 2, background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '1.25rem', minWidth: 0 },
+  detail: { flex: 2, background: 'white', border: '1px solid #e5e5e5', borderRadius: 6, padding: '1.25rem', minWidth: 0, maxHeight: '100%', overflowY: 'auto' },
   detailHeader: { display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' },
   detailName: { fontSize: '1rem', fontWeight: 600 },
   detailEmail: { fontSize: '0.85rem', color: '#666', marginTop: 2 },
