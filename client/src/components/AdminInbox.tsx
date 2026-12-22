@@ -5,14 +5,20 @@ import NewsletterInvite from './NewsletterInvite';
 import AddressListInput from './AddressListInput';
 import { conversationTitle } from '../conversationTitle';
 import { formatPhone } from '../phone';
+import RichEditor, { isBlankHtml } from './RichEditor';
+import MessageHtml from './MessageHtml';
 
 type Status = 'OPEN' | 'WAITING' | 'CLOSED';
 type Filter = 'open' | 'waiting' | 'closed' | 'all';
 type Channel = 'CONTACT_FORM' | 'EMAIL' | 'NEWSLETTER_REPLY' | 'COMPOSED';
+type Folder = 'INBOX' | 'UNROUTED' | 'SPAM';
+type FolderFilter = 'inbox' | 'unrouted' | 'spam';
 
-interface Summary { open: number; waiting: number; closed: number; unread: number }
+interface Summary { open: number; waiting: number; closed: number; unread: number; unrouted?: number; spam?: number }
 
-export interface Mailbox { key: string; address: string; name: string; personal: boolean; isDefault: boolean; open: number }
+interface Screening { verdict: string; reason: string; layer: string; at: string }
+
+export interface Mailbox { key: string; address: string; name: string; personal: boolean; active: boolean; isDefault: boolean; open: number }
 
 interface ListItem {
   id: string;
@@ -21,6 +27,9 @@ interface ListItem {
   status: Status;
   channel: Channel;
   mailbox: string;
+  folder: Folder;
+  recipient: string | null;
+  screening: Screening | null;
   group: { id: string; name: string } | null;
   unread: boolean;
   lastMessageAt: string;
@@ -41,6 +50,7 @@ interface Message {
   subject: string;
   text: string;
   quotedText: string | null;
+  hasHtml: boolean; // fetch the sanitized HTML from /api/inbox/messages/:id/html
   createdAt: string;
   meta: { phone?: string } | null;
   attachments: { filename: string; contentType: string; size: number }[] | null;
@@ -54,6 +64,9 @@ interface Detail {
   status: Status;
   channel: Channel;
   mailbox: string;
+  folder: Folder;
+  recipient: string | null;
+  screening: Screening | null;
   group: { id: string; name: string } | null;
   replyAll: { to: string[]; cc: string[] };
   createdAt: string;
@@ -105,22 +118,17 @@ function useWide(minWidth: number) {
   return wide;
 }
 
-export interface ComposeRequest { groupId: string }
-
-export default function AdminInbox({ onSummaryChange, composeRequest, onComposeRequestHandled }: {
-  onSummaryChange: (s: Summary) => void;
-  composeRequest?: ComposeRequest | null; // e.g. "Email this group" from Groups
-  onComposeRequestHandled?: () => void;
-}) {
+export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: Summary) => void }) {
   const [filter, setFilter] = useState<Filter>('open');
+  const [folder, setFolder] = useState<FolderFilter>('inbox');
+  const [creatingFor, setCreatingFor] = useState<string | null>(null); // Unrouted address → new mailbox form
   const [mailbox, setMailbox] = useState(''); // '' = all mailboxes
   const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
   const [query, setQuery] = useState('');
   const [items, setItems] = useState<ListItem[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [composing, setComposing] = useState(!!composeRequest);
-  const [composeGroupId] = useState(composeRequest?.groupId ?? null);
+  const [composing, setComposing] = useState(false);
   const [loading, setLoading] = useState(true);
   const searchTimer = useRef<number | undefined>(undefined);
   const showSidebar = useWide(1280);
@@ -136,29 +144,38 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
     setSummary(mb ? await apiFetch<Summary>(`/api/inbox/summary?mailbox=${encodeURIComponent(mb)}`) : all);
   }, [onSummaryChange]);
 
-  const loadList = useCallback(async (f: Filter, q: string, mb: string) => {
-    const params = new URLSearchParams({ status: f });
+  const loadList = useCallback(async (f: Filter, q: string, mb: string, fo: FolderFilter) => {
+    // Unrouted and Spam show every status
+    const params = new URLSearchParams({ status: fo === 'inbox' ? f : 'all', folder: fo });
     if (q.trim()) params.set('q', q.trim());
-    if (mb) params.set('mailbox', mb);
+    if (mb && fo === 'inbox') params.set('mailbox', mb);
     setItems(await apiFetch<ListItem[]>(`/api/inbox/conversations?${params}`));
   }, []);
 
   useEffect(() => {
-    Promise.all([loadList('open', '', ''), refreshSummary('')]).finally(() => setLoading(false));
+    Promise.all([loadList('open', '', '', 'inbox'), refreshSummary('')]).finally(() => setLoading(false));
   }, [loadList, refreshSummary]);
-
-  // The request was consumed into initial state; clear it so revisiting Inbox doesn't reopen Compose
-  useEffect(() => { if (composeRequest) onComposeRequestHandled?.(); }, [composeRequest, onComposeRequestHandled]);
 
   useEffect(() => {
     window.clearTimeout(searchTimer.current);
-    searchTimer.current = window.setTimeout(() => loadList(filter, query, mailbox), query ? 300 : 0);
+    searchTimer.current = window.setTimeout(() => loadList(filter, query, mailbox, folder), query ? 300 : 0);
     return () => window.clearTimeout(searchTimer.current);
-  }, [filter, query, mailbox, loadList]);
+  }, [filter, query, mailbox, folder, loadList]);
 
   async function afterChange(id?: string) {
-    await Promise.all([loadList(filter, query, mailbox), refreshSummary(mailbox)]);
+    await Promise.all([loadList(filter, query, mailbox, folder), refreshSummary(mailbox)]);
     if (id) setSelectedId(id);
+  }
+
+  function pickStatus(f: Filter) {
+    setFolder('inbox');
+    setFilter(f);
+  }
+
+  function pickFolder(fo: FolderFilter) {
+    setFolder(fo);
+    setSelectedId(null);
+    setCreatingFor(null);
   }
 
   function pickMailbox(mb: string) {
@@ -183,11 +200,11 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
       <div style={styles.toolbar}>
         <h2 style={styles.heading}>Inbox</h2>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-          {multi && (
+          {multi && folder === 'inbox' && (
             <select value={mailbox} onChange={(e) => pickMailbox(e.target.value)} style={styles.select} title="Mailbox">
               <option value="">All mailboxes</option>
               {mailboxes.map((m) => (
-                <option key={m.key} value={m.key}>{m.address}{m.open ? ` (${m.open})` : ''}</option>
+                <option key={m.key} value={m.key}>{m.address}{m.active ? '' : ' (off)'}{m.open ? ` (${m.open})` : ''}</option>
               ))}
             </select>
           )}
@@ -199,8 +216,17 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
 
       <div style={styles.tabs}>
         {tabs.map(([key, label, count]) => (
-          <button key={key} onClick={() => setFilter(key)} style={{ ...styles.tab, ...(filter === key ? styles.tabActive : {}) }}>
+          <button key={key} onClick={() => pickStatus(key)}
+            style={{ ...styles.tab, ...(folder === 'inbox' && filter === key ? styles.tabActive : {}) }}>
             {label}{count !== undefined && <span style={styles.tabCount}>{count}</span>}
+          </button>
+        ))}
+        <span style={styles.tabDivider} />
+        {([['unrouted', 'Unrouted', summary?.unrouted], ['spam', 'Spam', summary?.spam]] as [FolderFilter, string, number | undefined][]).map(([key, label, count]) => (
+          <button key={key} onClick={() => pickFolder(key)}
+            title={key === 'unrouted' ? 'Mail sent to addresses that aren’t mailboxes' : 'Mail from blocked senders'}
+            style={{ ...styles.tab, ...(folder === key ? styles.tabActive : {}) }}>
+            {label}{!!count && <span style={styles.tabCount}>{count}</span>}
           </button>
         ))}
       </div>
@@ -208,10 +234,33 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
       <div style={{ ...styles.panes, gridTemplateColumns: showSidebar ? '320px minmax(0,1fr) 260px' : '320px minmax(0,1fr)' }}>
         <div style={styles.list}>
           {items.length === 0 && (
-            <p style={styles.empty}>{query ? `Nothing matches “${query}”.` : filter === 'open' ? 'Nothing needs a reply. 🎉' : 'No conversations here.'}</p>
+            <p style={styles.empty}>
+              {query ? `Nothing matches “${query}”.`
+                : folder === 'unrouted' ? 'Nothing here: all mail went to a mailbox.'
+                : folder === 'spam' ? 'No spam.'
+                : filter === 'open' ? 'Nothing needs a reply. 🎉' : 'No conversations here.'}
+            </p>
           )}
-          {items.map((c) => (
-            <button key={c.id} onClick={() => { setSelectedId(c.id); setComposing(false); }}
+          {folder !== 'inbox' && items.length > 0 && (
+            <p style={styles.folderNote}>
+              {folder === 'unrouted'
+                ? 'Sent to addresses that aren’t mailboxes. No notices, no People created.'
+                : 'From blocked senders. No notices, no People created.'} Deleted after 30 days untouched.
+            </p>
+          )}
+          {(folder === 'unrouted' ? groupByRecipient(items) : [[null, items] as const]).map(([address, group]) => (
+            <div key={address ?? 'all'}>
+              {address && (
+                <div style={styles.groupHead}>
+                  <span style={{ fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>{address}</span>
+                  <span style={{ color: '#999' }}>{group.length}</span>
+                  <span style={{ flex: 1 }} />
+                  <button onClick={() => { setCreatingFor(address); setSelectedId(null); setComposing(false); }}
+                    style={styles.btnSm} title={`Make ${address} a mailbox and move these into it`}>Create mailbox</button>
+                </div>
+              )}
+              {group.map((c) => (
+            <button key={c.id} onClick={() => { setSelectedId(c.id); setComposing(false); setCreatingFor(null); }}
               className={`aa-pick${selectedId === c.id ? ' is-selected' : ''}`} style={styles.item}>
               <div style={styles.itemTop}>
                 <span style={{ ...styles.itemName, fontWeight: c.unread ? 700 : 600 }}>
@@ -226,19 +275,26 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
                 {c.last?.text}
               </div>
               <div style={styles.itemMeta}>
-                {multi && !mailbox && <span className="aa-badge" style={styles.mailboxBadge}>{local(c.mailbox)}</span>}
+                {multi && !mailbox && folder === 'inbox' && <span className="aa-badge" style={styles.mailboxBadge}>{local(c.mailbox)}</span>}
+                {folder === 'spam' && c.recipient && <span className="aa-badge" style={styles.mailboxBadge}>{c.recipient}</span>}
                 {c.group && <span className="aa-badge" style={styles.groupBadge}>{c.group.name}</span>}
-                {filter === 'all' && <StatusBadge status={c.status} />}
+                {folder === 'inbox' && filter === 'all' && <StatusBadge status={c.status} />}
                 <span>{CHANNEL_LABEL[c.channel]}</span>
                 {c.messageCount > 1 && <span>· {c.messageCount} messages</span>}
               </div>
+              {folder === 'spam' && c.screening && <div style={styles.itemReason}>{c.screening.reason}</div>}
             </button>
+              ))}
+            </div>
           ))}
         </div>
 
         <div style={styles.threadPane}>
-          {composing ? (
-            <Compose mailboxes={mailboxes} initialGroupId={composeGroupId} onCancel={() => setComposing(false)}
+          {creatingFor ? (
+            <CreateMailboxFrom address={creatingFor} onCancel={() => setCreatingFor(null)}
+              onCreated={async () => { setCreatingFor(null); await afterChange(); }} />
+          ) : composing ? (
+            <Compose mailboxes={mailboxes} onCancel={() => setComposing(false)}
               onSent={async (id) => { setComposing(false); setFilter('waiting'); await afterChange(id); }} />
           ) : selectedId ? (
             <Thread key={selectedId} id={selectedId} onChanged={() => afterChange()} showSidebar={showSidebar}
@@ -253,6 +309,165 @@ export default function AdminInbox({ onSummaryChange, composeRequest, onComposeR
     </div>
   );
 }
+
+/** Unrouted conversations grouped by the address they were sent to, busiest address first. */
+function groupByRecipient(items: ListItem[]): (readonly [string, ListItem[]])[] {
+  const groups = new Map<string, ListItem[]>();
+  for (const c of items) {
+    const key = c.recipient ?? '(unknown address)';
+    groups.set(key, [...(groups.get(key) ?? []), c]);
+  }
+  return [...groups.entries()].sort((a, b) => b[1].length - a[1].length);
+}
+
+/** Inbox → Unrouted → "Create mailbox": makes the address a Shared mailbox and moves its conversations in. */
+function CreateMailboxFrom({ address, onCancel, onCreated }: {
+  address: string; onCancel: () => void; onCreated: () => Promise<void>;
+}) {
+  const key = address.split('@')[0];
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function create() {
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch('/api/mailboxes', {
+        method: 'POST',
+        body: JSON.stringify({ key, name, kind: 'SHARED', adoptUnrouted: true }),
+      });
+      await onCreated();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Couldn’t create the mailbox');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ ...styles.thread, padding: '1rem 1.1rem', gap: 10 }}>
+      <h3 style={styles.threadSubject}>Create mailbox {address}</h3>
+      <p style={{ fontSize: '0.85rem', color: '#555', margin: 0, lineHeight: 1.5 }}>
+        Mail to {address} will land in the Inbox from now on, and its Unrouted conversations move in now. You can
+        send from it in Compose. It starts as a Shared mailbox; change its kind, signature or notices in
+        Settings → Mailboxes.
+      </p>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Name shown in From</span>
+        <input autoFocus value={name} maxLength={80} onChange={(e) => setName(e.target.value)}
+          placeholder="e.g. Abundance Architecture" style={styles.input} />
+      </label>
+      <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center' }}>
+        {error && <span style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</span>}
+        <button onClick={onCancel} style={styles.btnSm}>Cancel</button>
+        <button onClick={create} disabled={busy || !name.trim()} style={styles.btnPrimary}>
+          {busy ? 'Creating…' : 'Create mailbox'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Folder state and actions for one conversation: a banner for Unrouted / Spam, and Mark as spam (blocks the
+ * sender, optionally the whole domain) for anything someone sent us.
+ */
+function FolderBar({ detail, onMoved }: { detail: Detail; onMoved: (d: Detail) => void }) {
+  const [confirmSpam, setConfirmSpam] = useState(false);
+  const [wholeDomain, setWholeDomain] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const sender = detail.messages.find((m) => m.direction === 'INBOUND')?.fromEmail;
+  const domain = sender?.split('@')[1];
+  const sharedDomain = !!domain && SHARED_DOMAINS.has(domain);
+
+  async function act(path: string, body?: object) {
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    try {
+      const d = await apiFetch<Detail & { alsoMoved?: number; leftInInbox?: number; personRemoved?: boolean }>(`/api/inbox/conversations/${detail.id}/${path}`, {
+        method: 'POST', body: JSON.stringify(body ?? {}),
+      });
+      const parts: string[] = [];
+      if (d.personRemoved) parts.push('The sender was removed from People (nothing else linked them; Not spam adds them back)');
+      if (d.alsoMoved) parts.push(`${d.alsoMoved} more Unrouted conversation${d.alsoMoved === 1 ? '' : 's'} from the same sender${d.alsoMoved === 1 ? '' : 's'} moved to Spam`);
+      if (d.leftInInbox) parts.push(`${d.leftInInbox} Inbox conversation${d.leftInInbox === 1 ? '' : 's'} from them left in place (mark ${d.leftInInbox === 1 ? 'it' : 'each'} as spam yourself if needed)`);
+      setDone(parts.length ? `${parts.join('. ')}.` : null);
+      onMoved(d);
+      setConfirmSpam(false);
+      setWholeDomain(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'That didn’t work');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const spamConfirm = confirmSpam && sender && (
+    <div style={styles.folderActions}>
+      <span>Block {sender} from now on?</span>
+      {domain && (
+        <label style={{ display: 'flex', gap: 4, alignItems: 'center', color: sharedDomain ? '#aaa' : undefined }}
+          title={sharedDomain ? `${domain} is used by millions of people; only this sender can be blocked` : 'Also moves their waiting Unrouted mail to Spam'}>
+          <input type="checkbox" checked={wholeDomain} disabled={sharedDomain} onChange={(e) => setWholeDomain(e.target.checked)} />
+          everyone at {domain}
+        </label>
+      )}
+      <span style={{ flex: 1 }} />
+      <button onClick={() => setConfirmSpam(false)} style={styles.btnSm}>Cancel</button>
+      <button onClick={() => act('spam', { wholeDomain })} disabled={busy} style={styles.btnDanger}>Mark as spam</button>
+    </div>
+  );
+
+  if (detail.folder === 'INBOX') {
+    if (!sender) return null;
+    return (
+      <>
+        {!confirmSpam && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4 }}>
+            <button onClick={() => setConfirmSpam(true)} style={styles.linkBtn}>Mark as spam…</button>
+          </div>
+        )}
+        {spamConfirm}
+        {error && <div style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</div>}
+        {done && <div style={styles.doneNote}>{done}</div>}
+      </>
+    );
+  }
+
+  return (
+    <div style={{ ...styles.folderBanner, ...(detail.folder === 'SPAM' ? styles.folderBannerSpam : {}) }}>
+      <div>
+        <strong>{detail.folder === 'SPAM' ? 'Spam' : 'Unrouted'}</strong>
+        {' · '}{detail.screening?.reason ?? (detail.folder === 'SPAM' ? 'Blocked sender' : `Sent to ${detail.recipient ?? 'an unknown address'}`)}
+      </div>
+      {detail.folder === 'SPAM' ? (
+        <div style={styles.folderActions}>
+          <span style={{ flex: 1 }}>Not spam allows this sender from now on.</span>
+          <button onClick={() => act('not-spam')} disabled={busy} style={styles.btnPrimary}>Not spam</button>
+        </div>
+      ) : !confirmSpam && (
+        <div style={styles.folderActions}>
+          <span style={{ flex: 1 }}>Replying also moves it to the Inbox.</span>
+          <button onClick={() => setConfirmSpam(true)} disabled={busy} style={styles.btnSm}>Mark as spam…</button>
+          <button onClick={() => act('move-to-inbox')} disabled={busy} style={styles.btnPrimary}>Move to Inbox</button>
+        </div>
+      )}
+      {spamConfirm}
+      {error && <div style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</div>}
+      {done && <div style={styles.doneNote}>{done}</div>}
+    </div>
+  );
+}
+
+/** Mirrors SHARED_DOMAINS in server/src/services/SenderRuleService.ts (the server enforces it) */
+const SHARED_DOMAINS = new Set([
+  'gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'ymail.com',
+  'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'gmx.com', 'gmx.net', 'mail.com',
+  'yandex.com', 'zoho.com', 'fastmail.com', 'hey.com',
+]);
 
 /** Conversation name, click to rename. Clearing it shows the email subject again. */
 function EditableTitle({ detail, onSave }: { detail: Detail; onSave: (title: string) => Promise<void> }) {
@@ -348,7 +563,7 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
     setNotice({ text: 'Sending…' });
     try {
       const d = await apiFetch<Detail>(`/api/inbox/conversations/${id}/reply`, {
-        method: 'POST', body: JSON.stringify({ body, close, to, cc, bcc }),
+        method: 'POST', body: JSON.stringify({ html: body, close, to, cc, bcc }),
       });
       setDetail(d);
       loadRecipients(d);
@@ -399,6 +614,10 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
         </div>
       </div>
 
+      <div style={{ padding: '0 1.1rem' }}>
+        <FolderBar detail={detail} onMoved={(d) => { setDetail(d); onChanged(); }} />
+      </div>
+
       <div style={styles.messages}>
         {detail.messages.map((m) => (
           <div key={m.id} style={{ ...styles.msg, ...(m.direction === 'OUTBOUND' ? styles.msgOut : {}) }}>
@@ -410,8 +629,7 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
             </div>
             <Participants m={m} />
             {m.meta?.phone && <div style={styles.msgExtra}>📞 {formatPhone(m.meta.phone)}</div>}
-            <div style={styles.msgBody}>{m.text}</div>
-            {m.quotedText && <QuotedText text={m.quotedText} />}
+            <MessageContent m={m} />
             {m.attachments && m.attachments.length > 0 && (
               <div style={styles.msgExtra}>📎 {m.attachments.map((a) => a.filename).join(', ')} <em>(see the original in your email inbox)</em></div>
             )}
@@ -430,9 +648,9 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
         <AddressListInput label="To" value={to} onChange={setTo} />
         <AddressListInput label="Cc" value={cc} onChange={setCc} placeholder="Add people to copy" />
         {showBcc && <AddressListInput label="Bcc" value={bcc} onChange={setBcc} placeholder="Hidden recipients" />}
-        <textarea value={body} onChange={(e) => { setBody(e.target.value); setNotice(null); }}
+        <RichEditor value={body} onChange={(html) => { setBody(html); setNotice(null); }} minHeight={130} maxHeight={320}
           placeholder={`Reply from ${fromAddress}… (signature is added automatically)`}
-          style={styles.replyInput} rows={6} />
+          onSubmit={() => { if (!busy && !isBlankHtml(body) && to.length) send(false); }} />
         <div style={styles.replyActions}>
           {!showBcc && <button onClick={() => setShowBcc(true)} style={styles.linkBtn}>Bcc</button>}
           {(to.join() !== detail.replyAll.to.join() || cc.join() !== detail.replyAll.cc.join()) && (
@@ -440,8 +658,9 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
           )}
           <span style={{ flex: 1 }} />
           {notice && <span style={{ fontSize: '0.8rem', color: notice.error ? '#b22' : '#555' }}>{notice.text}</span>}
-          <button onClick={() => send(true)} disabled={busy || !body.trim() || !to.length} style={styles.btnSm}>Send &amp; close</button>
-          <button onClick={() => send(false)} disabled={busy || !body.trim() || !to.length} style={styles.btnPrimary}>Send</button>
+          <button onClick={() => send(true)} disabled={busy || isBlankHtml(body) || !to.length} style={styles.btnSm}>Send &amp; close</button>
+          <button onClick={() => send(false)} disabled={busy || isBlankHtml(body) || !to.length} style={styles.btnPrimary}
+            title="Send (Ctrl+Enter)">Send</button>
         </div>
       </div>
 
@@ -461,6 +680,23 @@ function Participants({ m }: { m: Message }) {
     <div style={{ ...styles.msgExtra, marginTop: -2, marginBottom: 6 }}>
       {shown.map(([label, list]) => <div key={label}>{label}: {list.join(', ')}</div>)}
     </div>
+  );
+}
+
+// Formatted (HTML) when the message has it, else plain text; either can switch to the other
+function MessageContent({ m }: { m: Message }) {
+  const [asText, setAsText] = useState(!m.hasHtml);
+  if (!asText) return <MessageHtml messageId={m.id} onShowText={() => setAsText(true)} />;
+  return (
+    <>
+      <div style={styles.msgBody}>{m.text}</div>
+      {m.quotedText && <QuotedText text={m.quotedText} />}
+      {m.hasHtml && (
+        <button onClick={() => setAsText(false)} style={{ ...styles.linkBtn, padding: 0, marginTop: 4, fontSize: '0.75rem' }}>
+          Formatted
+        </button>
+      )}
+    </>
   );
 }
 
@@ -536,13 +772,15 @@ function SidebarPortal({ slot, children }: { slot: HTMLElement; children: React.
 interface GroupSummary { id: string; name: string; memberCount: number }
 interface GroupDetail { id: string; name: string; members: { id: string; name: string | null; email: string }[] }
 
-function Compose({ mailboxes, initialGroupId, onCancel, onSent }: {
-  mailboxes: Mailbox[]; initialGroupId: string | null; onCancel: () => void; onSent: (id: string) => void;
+/** New email → new conversation. Also used inside Groups (prefilled group) and People (prefilled To). */
+export function Compose({ mailboxes: allBoxes, initialGroupId = null, initialTo = [], onCancel, onSent }: {
+  mailboxes: Mailbox[]; initialGroupId?: string | null; initialTo?: string[]; onCancel: () => void; onSent: (id: string) => void;
 }) {
+  const mailboxes = allBoxes.filter((m) => m.active); // switched-off mailboxes can't send
   // Always start from the Default From setting (not the Inbox's mailbox filter), so the sender is predictable
   const defaultBox = mailboxes.find((m) => m.isDefault) ?? mailboxes[0];
   const [from, setFrom] = useState(defaultBox?.key ?? '');
-  const [to, setTo] = useState<string[]>([]);
+  const [to, setTo] = useState<string[]>(initialTo);
   const [cc, setCc] = useState<string[]>([]);
   const [bcc, setBcc] = useState<string[]>([]);
   const [showCopies, setShowCopies] = useState(false);
@@ -579,7 +817,7 @@ function Compose({ mailboxes, initialGroupId, onCancel, onSent }: {
     try {
       const d = await apiFetch<Detail>('/api/inbox/conversations', {
         method: 'POST',
-        body: JSON.stringify({ to: toFinal, cc, bcc, subject, body, ...(from ? { from } : {}), ...(group ? { groupId: group.id } : {}) }),
+        body: JSON.stringify({ to: toFinal, cc, bcc, subject, html: body, ...(from ? { from } : {}), ...(group ? { groupId: group.id } : {}) }),
       });
       onSent(d.id);
     } catch (err) {
@@ -640,12 +878,11 @@ function Compose({ mailboxes, initialGroupId, onCancel, onSent }: {
         <div style={{ marginLeft: 42 }}><button onClick={() => setShowCopies(true)} style={styles.linkBtn}>Cc / Bcc</button></div>
       )}
       <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" style={styles.input} />
-      <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Message… (signature is added automatically)"
-        style={{ ...styles.replyInput, flex: 1, minHeight: 220 }} />
+      <RichEditor value={body} onChange={setBody} minHeight={240} placeholder="Message… (signature is added automatically)" />
       <div style={styles.replyActions}>
         {error && <span style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</span>}
         <button onClick={onCancel} style={styles.btnSm} disabled={busy}>Cancel</button>
-        <button onClick={send} style={styles.btnPrimary} disabled={busy || !toFinal.length || !subject.trim() || !body.trim()}>
+        <button onClick={send} style={styles.btnPrimary} disabled={busy || !toFinal.length || !subject.trim() || isBlankHtml(body)}>
           {busy ? 'Sending…' : count > 1 ? `Send to ${count}` : 'Send'}
         </button>
       </div>
@@ -677,6 +914,15 @@ const styles: Record<string, React.CSSProperties> = {
   // (currentColor), which left a grey underline on every previously active tab
   tabActive: { color: '#1a1917', borderBottom: '2px solid #2d4a2d', fontWeight: 500 },
   tabCount: { marginLeft: 6, fontSize: '0.72rem', color: '#999' },
+  tabDivider: { width: 1, background: '#e5e5e5', margin: '0.4rem 0.5rem' },
+  folderNote: { fontSize: '0.75rem', color: '#888', margin: '0.25rem 0.25rem 0.5rem', lineHeight: 1.4 },
+  groupHead: { display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: '#444', padding: '0.6rem 0.25rem 0.35rem', borderBottom: '1px solid #eee', marginBottom: 4 },
+  itemReason: { fontSize: '0.7rem', color: '#a33', marginTop: 2 },
+  folderBanner: { background: '#f4f6fa', border: '1px solid #dde3ee', borderRadius: 6, padding: '0.6rem 0.75rem', marginTop: '0.6rem', fontSize: '0.83rem', color: '#334', display: 'flex', flexDirection: 'column', gap: 8 },
+  folderBannerSpam: { background: '#fbf1f1', border: '1px solid #efd5d5', color: '#533' },
+  folderActions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.8rem', color: '#555' },
+  doneNote: { fontSize: '0.8rem', color: '#2d4a2d', background: '#eef4ee', borderRadius: 4, padding: '0.4rem 0.6rem' },
+  btnDanger: { background: '#a33', color: 'white', border: 'none', borderRadius: 4, padding: '0.4rem 0.95rem', fontSize: '0.8rem', cursor: 'pointer' },
   panes: { display: 'grid', gap: '0.9rem', flex: 1, minHeight: 0 },
   list: { overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6, paddingRight: 2 },
   empty: { color: '#888', fontSize: '0.88rem', padding: '1rem 0.25rem' },

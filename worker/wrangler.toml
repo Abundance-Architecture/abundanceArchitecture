@@ -13,6 +13,6 @@ workers_dev = false
 APP_INBOUND_URL = "https://abundancearchitecture.world/api/inbound-email"
 # Every message is forwarded here first, unmodified, as a backup (must be a verified destination address)
 FORWARD_TO = "karl.zimmer+aa-raw@enterpriseedge.com"
-# Site domain; local parts below (and reply+…) are posted to the app, anything else is forward-only
+# Site domain: every message to it is posted to the app, which decides Inbox / Unrouted / Spam (email v2).
+# A failed backup forward is reported to APP_INBOUND_URL + "/alert".
 DOMAIN = "abundancearchitecture.world"
-APP_LOCAL_PARTS = "hello,karl"   # must match brand.mailboxes in server/src/lib/brand.ts

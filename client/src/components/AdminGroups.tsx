@@ -2,6 +2,10 @@ import { useCallback, useEffect, useState } from 'react';
 import { apiFetch } from '../api';
 import AddressListInput from './AddressListInput';
 import { conversationTitle } from '../conversationTitle';
+import { Thread, Compose, Mailbox } from './AdminInbox';
+
+/** What the right pane shows: the group, one of its conversations, or a new email to it (with a way back). */
+type PaneView = { kind: 'group' } | { kind: 'conversation'; id: string } | { kind: 'compose' };
 
 interface GroupSummary {
   id: string;
@@ -20,8 +24,10 @@ interface GroupDetail {
   conversations: { id: string; subject: string; title: string | null; status: 'OPEN' | 'WAITING' | 'CLOSED'; lastMessageAt: string; mailbox: string }[];
 }
 
-/** Ad hoc groups of People (e.g. design collaborators). "Email this group" opens Compose with the members. */
-export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: string) => void }) {
+/** Ad hoc groups of People (e.g. design collaborators). Conversations open, and new ones start, in the right pane. */
+export default function AdminGroups() {
+  const [view, setView] = useState<PaneView>({ kind: 'group' });
+  const [mailboxes, setMailboxes] = useState<Mailbox[]>([]);
   const [groups, setGroups] = useState<GroupSummary[]>([]);
   const [selected, setSelected] = useState<GroupDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -54,6 +60,20 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
     setCreating(false);
     setEditing(false);
     setAdding([]);
+    setView({ kind: 'group' });
+  }
+
+  // Reload the group (e.g. a new conversation was filed under it) without leaving the current view
+  async function refreshSelected() {
+    if (!selected) return;
+    const g = await run(() => apiFetch<GroupDetail>(`/api/groups/${selected.id}`));
+    if (g) setSelected(g);
+    await loadGroups();
+  }
+
+  async function openPane(next: Exclude<PaneView, { kind: 'group' }>) {
+    if (!mailboxes.length) setMailboxes(await apiFetch<Mailbox[]>('/api/inbox/mailboxes'));
+    setView(next);
   }
 
   async function create() {
@@ -145,8 +165,23 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
           </div>
         )}
 
-        {selected && (
-          <div style={styles.detail}>
+        {selected && view.kind !== 'group' && (
+          <div key={view.kind === 'conversation' ? view.id : 'compose'} style={styles.detail}>
+            <div style={styles.backBar}>
+              <button onClick={() => { setView({ kind: 'group' }); refreshSelected(); }} style={styles.backBtn}>← {selected.name}</button>
+              <span style={styles.backWhat}>{view.kind === 'conversation' ? 'Conversation' : 'New conversation'}</span>
+            </div>
+            {view.kind === 'conversation' ? (
+              <Thread key={view.id} id={view.id} showSidebar={false} mailboxes={mailboxes} onChanged={() => {}} />
+            ) : (
+              <Compose mailboxes={mailboxes} initialGroupId={selected.id} onCancel={() => setView({ kind: 'group' })}
+                onSent={async (id) => { await refreshSelected(); setView({ kind: 'conversation', id }); }} />
+            )}
+          </div>
+        )}
+
+        {selected && view.kind === 'group' && (
+          <div key={selected.id} style={styles.detail}>
             <div style={styles.detailHeader}>
               {editing ? (
                 <div style={{ ...styles.fields, flex: 1 }}>
@@ -168,8 +203,9 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
                   </>
                 ) : (
                   <>
-                    <button onClick={() => onEmailGroup(selected.id)} disabled={!selected.members.length} style={styles.btnPrimary}>
-                      Email this group
+                    <button onClick={() => openPane({ kind: 'compose' })} disabled={!selected.members.length} style={styles.btnPrimary}
+                      title="Email the members; the conversation is filed under this group">
+                      New conversation
                     </button>
                     <button onClick={() => { setEditing(true); setForm({ name: selected.name, description: selected.description ?? '' }); }} style={styles.btnSm}>Edit</button>
                     <button onClick={remove} style={styles.btnDanger}>Delete</button>
@@ -198,12 +234,13 @@ export default function AdminGroups({ onEmailGroup }: { onEmailGroup: (groupId: 
 
             <div style={styles.section}>
               <h4 style={styles.sectionTitle}>Conversations ({selected.conversations.length})</h4>
-              {selected.conversations.length === 0 && <p style={styles.muted}>None yet. Conversations started with “Email this group” are filed here.</p>}
+              {selected.conversations.length === 0 && <p style={styles.muted}>None yet. Conversations started with “New conversation” are filed here.</p>}
               {selected.conversations.map((c) => (
-                <div key={c.id} style={styles.row}>
+                <button key={c.id} onClick={() => openPane({ kind: 'conversation', id: c.id })}
+                  className="aa-pick" style={styles.convRow} title="Open this conversation">
                   <span style={{ flex: 1, minWidth: 0 }}>{conversationTitle(c)}</span>
                   <span style={styles.muted}>{c.status.toLowerCase()} · {c.mailbox}@ · {new Date(c.lastMessageAt).toLocaleDateString()}</span>
-                </div>
+                </button>
               ))}
             </div>
           </div>
@@ -235,6 +272,10 @@ const styles: Record<string, React.CSSProperties> = {
   section: { borderTop: '1px solid #f0f0f0', paddingTop: '1rem', marginTop: '1rem' },
   sectionTitle: { fontSize: '0.8rem', fontWeight: 600, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#888', marginBottom: '0.6rem' },
   row: { display: 'flex', gap: 10, alignItems: 'baseline', fontSize: '0.85rem', padding: '0.4rem 0', borderBottom: '1px solid #f5f5f5' },
+  convRow: { display: 'flex', gap: 10, alignItems: 'baseline', width: '100%', textAlign: 'left', background: 'transparent', border: 'none', borderBottom: '1px solid #f5f5f5', fontSize: '0.85rem', fontFamily: 'inherit', padding: '0.45rem 0.3rem', cursor: 'pointer' },
+  backBar: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderBottom: '1px solid #f0f0f0', paddingBottom: '0.6rem', marginBottom: '0.9rem' },
+  backBtn: { background: 'white', border: '1px solid #ddd', borderRadius: 4, padding: '0.35rem 0.8rem', fontSize: '0.82rem', cursor: 'pointer', fontFamily: 'inherit' },
+  backWhat: { fontSize: '0.72rem', color: '#999', textTransform: 'uppercase', letterSpacing: '0.05em' },
   muted: { fontSize: '0.78rem', color: '#888' },
   linkBtn: { background: 'transparent', border: 'none', color: '#a33', fontSize: '0.78rem', cursor: 'pointer', textDecoration: 'underline' },
   btnSm: { background: 'white', border: '1px solid #ddd', borderRadius: 4, padding: '0.35rem 0.85rem', fontSize: '0.8rem', cursor: 'pointer' },

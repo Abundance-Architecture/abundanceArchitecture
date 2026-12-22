@@ -22,6 +22,22 @@
       .aa-pick.is-selected, .aa-pick.is-selected * { color: #fff !important; }
       .aa-pick.is-selected .aa-badge { background: rgba(255, 255, 255, 0.18) !important; }
       .aa-pick.is-selected .aa-dot { background: #fff !important; }
+      /* Rich editor (components/RichEditor.tsx) — mirrors the inline styles of sent mail (server lib/email/html.ts) */
+      .aa-editor .ProseMirror { outline: none; min-height: inherit; font-size: 0.9rem; line-height: 1.55; color: #222; }
+      .aa-editor .ProseMirror > * + * { margin-top: 0.6em; }
+      .aa-editor .ProseMirror p { margin: 0; }
+      .aa-editor .ProseMirror ul, .aa-editor .ProseMirror ol { padding-left: 1.5em; margin: 0; }
+      .aa-editor .ProseMirror h2 { font-size: 1.15rem; margin: 0.4em 0 0; }
+      .aa-editor .ProseMirror h3 { font-size: 1rem; margin: 0.4em 0 0; }
+      .aa-editor .ProseMirror blockquote { margin: 0; padding-left: 0.8em; border-left: 2px solid #ddd; color: #666; }
+      .aa-editor .ProseMirror pre { background: #f6f6f4; border-radius: 4px; padding: 0.5em 0.7em; white-space: pre-wrap; font-size: 0.82rem; }
+      .aa-editor .ProseMirror code { font-family: Menlo, Consolas, monospace; font-size: 0.85em; }
+      .aa-editor .ProseMirror a { color: #2d4a2d; text-decoration: underline; }
+      .aa-editor .ProseMirror hr { border: 0; border-top: 1px solid #ddd; }
+      .aa-editor .ProseMirror p.is-editor-empty:first-child::before { content: attr(data-placeholder); color: #aaa; float: left; height: 0; pointer-events: none; }
+      .aa-tool { background: transparent; border: 1px solid transparent; border-radius: 3px; min-width: 26px; height: 24px; padding: 0 5px; font-size: 0.8rem; color: #444; cursor: pointer; font-family: inherit; }
+      .aa-tool:hover { background: #f0f0ec; }
+      .aa-tool.is-active { background: #e4ebe4; border-color: #c9d6c9; color: #1f3a1f; }
     </style>
   </head>
   <body>

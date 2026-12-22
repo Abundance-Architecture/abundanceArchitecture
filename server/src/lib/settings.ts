@@ -5,11 +5,14 @@
 //
 // Resolution order for a value: saved in DB → env var fallback (if defined) → default.
 
-import { brand } from './brand';
+import { defaultMailbox, mailboxes } from './email/mailboxes';
 
 export type SettingType = 'text' | 'multiline' | 'number' | 'select';
 
 export interface SettingOption { value: string; label: string }
+
+/** A select whose choices (and default) come from live data, worked out each time settings are read. */
+export interface SettingChoices { default: string | null; options: SettingOption[] }
 
 export interface SettingDefinition {
   key: string;
@@ -22,6 +25,15 @@ export interface SettingDefinition {
   placeholder?: string;
   maxLength?: number;
   options?: readonly SettingOption[]; // type 'select' only
+  choices?: () => SettingChoices;     // type 'select' only; overrides default + options
+}
+
+/** The definition with live choices filled in (what callers should use). */
+export function resolveDefinition(def: SettingDefinition): SettingDefinition {
+  if (!def.choices) return def;
+  const { default: dflt, options } = def.choices();
+  const { choices: _omit, ...rest } = def;
+  return { ...rest, default: dflt, options };
 }
 
 export const SETTINGS = [
@@ -31,8 +43,12 @@ export const SETTINGS = [
     label: 'Default From address',
     help: 'The mailbox new emails are sent from unless you pick another in Compose. Replies always go out from the mailbox the conversation lives in.',
     type: 'select',
-    default: brand.mailboxes[0].key,
-    options: brand.mailboxes.map((m) => ({ value: m.key, label: `${m.name} <${m.key}@${brand.domain}>` })),
+    default: null,
+    // Active mailboxes; the default is the site mailbox
+    choices: () => ({
+      default: defaultMailbox().key,
+      options: mailboxes().map((m) => ({ value: m.key, label: `${m.name} <${m.address}>` })),
+    }),
   },
   {
     key: 'newsletter.postalAddress',
@@ -45,30 +61,12 @@ export const SETTINGS = [
     placeholder: 'Abundance Architecture\nPO Box 123\nCity, ST 12345',
     maxLength: 300,
   },
-  {
-    key: 'inbox.signature',
-    group: 'Inbox',
-    label: 'Email signature — hello@',
-    help: 'Added below every reply and new email sent from hello@ in the Inbox. Links: paste a URL, or use [link text](https://…) to show linked text.',
-    type: 'multiline',
-    default: '— [Abundance Architecture](https://abundancearchitecture.world)',
-    placeholder: 'Karl Zimmer\n[Abundance Architecture](https://abundancearchitecture.world)',
-    maxLength: 500,
-  },
-  {
-    key: 'inbox.signature.karl',
-    group: 'Inbox',
-    label: 'Email signature — karl@',
-    help: 'Added below every reply and new email sent from karl@ in the Inbox. Same link format as above.',
-    type: 'multiline',
-    default: 'Karl Zimmer\n[Abundance Architecture](https://abundancearchitecture.world)',
-    placeholder: 'Karl Zimmer\n[Abundance Architecture](https://abundancearchitecture.world)',
-    maxLength: 500,
-  },
+  // Signatures moved onto each mailbox (Settings → Mailboxes). Old `inbox.signature*` rows seed them once.
 ] as const satisfies readonly SettingDefinition[];
 
 export type SettingKey = (typeof SETTINGS)[number]['key'];
 
 export function settingDefinition(key: string): SettingDefinition | undefined {
-  return (SETTINGS as readonly SettingDefinition[]).find((s) => s.key === key);
+  const def = (SETTINGS as readonly SettingDefinition[]).find((s) => s.key === key);
+  return def && resolveDefinition(def);
 }

@@ -3,6 +3,7 @@ builder = "nixpacks"
 buildCommand = "npm run build"
 
 [deploy]
-startCommand = "npx prisma migrate deploy && npm run start"
+# seed-sample only acts in a fresh non-production DB with SEED_SAMPLE_DATA=true (PR environments); never fails the deploy
+startCommand = "npx prisma migrate deploy && node server/dist/scripts/seed-sample.js && npm run start"
 restartPolicyType = "on_failure"
 healthcheckPath = "/api/health"

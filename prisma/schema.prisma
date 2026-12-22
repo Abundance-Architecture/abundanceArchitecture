@@ -27,6 +27,7 @@ model Person {
   groupMemberships  GroupMember[]
   sessions          RefreshToken[]
   outboundEmails    OutboundEmail[]
+  mailboxes         Mailbox[] // PERSONAL mailboxes owned
 
   @@map("person")
 }
@@ -148,7 +149,10 @@ model Conversation {
   status            ConversationStatus  @default(OPEN)
   channel           ConversationChannel
   unread            Boolean             @default(true) // has inbound the admin hasn't opened
-  mailbox           String              @default("hello") // local part of the address it lives in (brand.mailboxes)
+  mailbox           String              @default("hello") // local part of the address it lives in (mailbox table)
+  folder            ConversationFolder  @default(INBOX)
+  recipient         String? // INBOUND-started: the address it was sent to (groups Unrouted by address)
+  screening         Json? // { verdict, reason, layer, at }: why it landed in its folder
   newsletterIssueId String?             @map("newsletter_issue_id") // set for NEWSLETTER_REPLY
   groupId           String?             @map("group_id") // set when started by emailing a Group
   group             Group?              @relation(fields: [groupId], references: [id], onDelete: SetNull)
@@ -160,9 +164,35 @@ model Conversation {
   outboundEmails OutboundEmail[]
 
   @@index([status, lastMessageAt])
+  @@index([folder, lastMessageAt])
   @@index([personId])
   @@index([groupId])
   @@map("conversation")
+}
+
+/// Where a conversation lives: the Inbox, Unrouted (sent to an address that isn't a mailbox), or Spam.
+enum ConversationFolder {
+  INBOX
+  UNROUTED
+  SPAM
+}
+
+enum SenderRuleKind {
+  ALLOW // "Not spam": never Spam
+  BLOCK // "Mark as spam": always Spam
+}
+
+/// Allow/block list from Not spam / Mark as spam. pattern = an address, or "@domain" for a whole domain.
+model SenderRule {
+  id          String         @id @default(cuid())
+  siteKey     String         @map("site_key")
+  kind        SenderRuleKind
+  pattern     String
+  createdAt   DateTime       @default(now()) @map("created_at")
+  createdById String?        @map("created_by_id")
+
+  @@unique([siteKey, pattern])
+  @@map("sender_rule")
 }
 
 model Message {
@@ -269,6 +299,35 @@ model EmailSuppression {
 
 // Admin-editable app settings (non-secret). Definitions live in server/src/lib/settings.ts;
 // secrets stay in env vars. Scoped per site so a shared DB can hold AA/HU/FMW settings.
+// ─── Mailboxes (docs/wip/email-v2.md, Part 2 §2) ─────────────────────────────
+// Addresses on our domain that receive into the admin Inbox and can send from it. Loaded into memory at
+// startup (lib/email/mailboxes.ts) and refreshed on every change through MailboxService.
+
+enum MailboxKind {
+  SHARED // site address (hello@): anyone with access answers from it
+  PERSONAL // one person's address (karl@): sends without the reply+c- Reply-To; one per owner (service rule)
+  AUTOMATED // mail goes to software (e.g. the knowledge commons); not built yet
+}
+
+model Mailbox {
+  id          String      @id @default(cuid())
+  siteKey     String      @map("site_key")
+  key         String // local part, lowercase; Conversation.mailbox stores it
+  kind        MailboxKind @default(SHARED)
+  name        String // display name in From
+  ownerId     String?     @map("owner_id") // PERSONAL: the Person it belongs to
+  owner       Person?     @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  signature   String      @default("")
+  notifyEmail String?     @map("notify_email") // where "[AA Email]" notices go; null = ADMIN_NOTIFY_EMAIL
+  isDefault   Boolean     @default(false) @map("is_default") // the site address; exactly one, always active
+  active      Boolean     @default(true) // off: hidden from Compose, replies go from the default, new mail unrouted
+  createdAt   DateTime    @default(now()) @map("created_at")
+  updatedAt   DateTime    @updatedAt @map("updated_at")
+
+  @@unique([siteKey, key])
+  @@map("mailbox")
+}
+
 model Setting {
   id          String   @id @default(cuid())
   siteKey     String   @map("site_key")

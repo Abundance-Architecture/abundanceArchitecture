@@ -3,16 +3,20 @@
 // and threads started from admin. Statuses: OPEN (needs a response) → WAITING (we replied) → CLOSED.
 
 import {
-  ConversationChannel, ConversationStatus, EmailKind, MessageDirection, Prisma,
+  ConversationChannel, ConversationFolder, ConversationStatus, EmailKind, MessageDirection, Prisma, SenderRuleKind,
 } from '@prisma/client';
 import prisma from '../db';
 import * as EmailService from './EmailService';
+import * as SenderRuleService from './SenderRuleService';
 import { upsertPerson } from './PersonService';
 import { groupExists } from './GroupService';
 import { getSetting } from './SettingsService';
-import { renderReply, replySubject } from '../lib/email/reply';
+import { bodyToHtml, renderReply, replySubject } from '../lib/email/reply';
+import { PreparedHtml, htmlToText, prepareInboundHtml } from '../lib/email/html';
 import { emailFromAddress } from '../lib/email/config';
-import { Mailbox, defaultMailbox, isMailboxKey, mailboxByKey, mailboxes } from '../lib/email/mailboxes';
+import {
+  Mailbox, allMailboxes, defaultMailbox, isActiveMailboxKey, isMailboxKey, mailboxByKey, mailboxForRecipient, sendingMailbox,
+} from '../lib/email/mailboxes';
 import { brand } from '../lib/brand';
 
 export class ConversationError extends Error {
@@ -91,10 +95,17 @@ async function searchIds(q: string): Promise<string[]> {
   return rows.map((r) => r.id);
 }
 
-export async function listConversations(filter: StatusFilter, q?: string, mailbox?: string) {
-  const where: Prisma.ConversationWhereInput = {};
+export type FolderFilter = 'inbox' | 'unrouted' | 'spam';
+export const FOLDER_BY_FILTER: Record<FolderFilter, ConversationFolder> = {
+  inbox: ConversationFolder.INBOX,
+  unrouted: ConversationFolder.UNROUTED,
+  spam: ConversationFolder.SPAM,
+};
+
+export async function listConversations(filter: StatusFilter, q?: string, mailbox?: string, folder: FolderFilter = 'inbox') {
+  const where: Prisma.ConversationWhereInput = { folder: FOLDER_BY_FILTER[folder] };
   if (filter !== 'all') where.status = STATUS_BY_FILTER[filter];
-  if (isMailboxKey(mailbox)) where.mailbox = mailbox;
+  if (folder === 'inbox' && isMailboxKey(mailbox)) where.mailbox = mailbox;
   if (q?.trim()) where.id = { in: await searchIds(q.trim()) };
 
   const rows = await prisma.conversation.findMany({
@@ -121,38 +132,57 @@ export async function listConversations(filter: StatusFilter, q?: string, mailbo
   }));
 }
 
-/** Status counts across all mailboxes (the nav badge), or for one mailbox when given. */
+/**
+ * Inbox status counts across all mailboxes (the nav badge), or for one mailbox when given; plus how many
+ * conversations sit in Unrouted and Spam (for their tabs).
+ */
 export async function summary(mailbox?: string) {
-  const scope: Prisma.ConversationWhereInput = isMailboxKey(mailbox) ? { mailbox } : {};
-  const [groups, unread] = await Promise.all([
+  const scope: Prisma.ConversationWhereInput = {
+    folder: ConversationFolder.INBOX,
+    ...(isMailboxKey(mailbox) ? { mailbox } : {}),
+  };
+  const [groups, unread, folders] = await Promise.all([
     prisma.conversation.groupBy({ by: ['status'], where: scope, _count: { _all: true } }),
     prisma.conversation.count({ where: { ...scope, unread: true, status: { not: ConversationStatus.CLOSED } } }),
+    prisma.conversation.groupBy({
+      by: ['folder'], where: { folder: { not: ConversationFolder.INBOX } }, _count: { _all: true },
+    }),
   ]);
   const n = (s: ConversationStatus) => groups.find((g) => g.status === s)?._count._all ?? 0;
-  return { open: n(ConversationStatus.OPEN), waiting: n(ConversationStatus.WAITING), closed: n(ConversationStatus.CLOSED), unread };
+  const f = (x: ConversationFolder) => folders.find((g) => g.folder === x)?._count._all ?? 0;
+  return {
+    open: n(ConversationStatus.OPEN), waiting: n(ConversationStatus.WAITING), closed: n(ConversationStatus.CLOSED), unread,
+    unrouted: f(ConversationFolder.UNROUTED), spam: f(ConversationFolder.SPAM),
+  };
 }
 
 /** The mailbox Compose sends from when none is picked: the `inbox.defaultFrom` setting. */
 export async function composeDefaultMailbox(): Promise<Mailbox> {
   const key = await getSetting('inbox.defaultFrom');
-  return isMailboxKey(key) ? mailboxByKey(key) : defaultMailbox();
+  return isActiveMailboxKey(key) ? mailboxByKey(key) : defaultMailbox();
 }
 
-/** Mailboxes for the Inbox UI (filter + Compose From), with open counts. */
+/**
+ * Mailboxes for the Inbox UI, with open counts: every active one (Compose From + filter), plus switched-off
+ * ones that still hold conversations (filter only; `active: false`).
+ */
 export async function listMailboxes() {
-  const [open, composeDefault] = await Promise.all([
+  const [byMailbox, open, composeDefault] = await Promise.all([
+    prisma.conversation.groupBy({ by: ['mailbox'], where: { folder: ConversationFolder.INBOX }, _count: { _all: true } }),
     prisma.conversation.groupBy({
       by: ['mailbox'],
-      where: { status: ConversationStatus.OPEN },
+      where: { status: ConversationStatus.OPEN, folder: ConversationFolder.INBOX },
       _count: { _all: true },
     }),
     composeDefaultMailbox(),
   ]);
-  return mailboxes().map(({ key, address, name, personal }) => ({
-    key, address, name, personal,
-    isDefault: key === composeDefault.key,
-    open: open.find((g) => g.mailbox === key)?._count._all ?? 0,
-  }));
+  return allMailboxes()
+    .filter((m) => m.active || byMailbox.some((g) => g.mailbox === m.key))
+    .map(({ key, address, name, personal, active }) => ({
+      key, address, name, personal, active,
+      isDefault: key === composeDefault.key,
+      open: open.find((g) => g.mailbox === key)?._count._all ?? 0,
+    }));
 }
 
 // ─── Detail ───────────────────────────────────────────────────────────────────
@@ -186,7 +216,17 @@ export async function getConversation(id: string, markRead = true) {
     await prisma.conversation.update({ where: { id }, data: { unread: false } });
     conv.unread = false;
   }
-  return { ...conv, replyAll: replyAllDefaults(conv.messages) };
+  // Raw HTML stays on the server: the admin fetches a sanitized copy per message (messageHtml)
+  const messages = conv.messages.map(({ html, ...m }) => ({ ...m, hasHtml: !!html?.trim() }));
+  return { ...conv, messages, replyAll: replyAllDefaults(conv.messages) };
+}
+
+/** A message's HTML, sanitized for the admin's sandboxed frame. Remote images and quoted history only on request. */
+export async function messageHtml(messageId: string, opts: { images?: boolean; quoted?: boolean }): Promise<PreparedHtml> {
+  const m = await prisma.message.findUnique({ where: { id: messageId }, select: { html: true } });
+  if (!m) throw new ConversationError('Message not found', 404);
+  if (!m.html?.trim()) throw new ConversationError('This message has no HTML version', 404);
+  return prepareInboundHtml(m.html, opts);
 }
 
 export async function setStatus(id: string, status: ConversationStatus) {
@@ -206,6 +246,163 @@ export async function setTitle(id: string, rawTitle: string | null) {
   return prisma.conversation.update({ where: { id }, data: { title: title || null } });
 }
 
+// ─── Folders: Inbox / Unrouted / Spam ─────────────────────────────────────────
+
+/** The first inbound sender of a conversation (whose address Not spam / Mark as spam rule on). */
+async function firstSender(id: string) {
+  return prisma.message.findFirst({
+    where: { conversationId: id, direction: MessageDirection.INBOUND },
+    orderBy: { createdAt: 'asc' },
+    select: { fromEmail: true, fromName: true },
+  });
+}
+
+/** Inbox conversations get a Person (deferred for Unrouted / Spam so stray mail doesn't fill People). */
+async function ensurePerson(id: string) {
+  const conv = await prisma.conversation.findUnique({ where: { id }, select: { personId: true } });
+  if (!conv || conv.personId) return;
+  const sender = await firstSender(id);
+  if (!sender) return;
+  const person = await upsertPerson(sender.fromEmail, sender.fromName ?? undefined);
+  await prisma.conversation.update({ where: { id }, data: { personId: person.id } });
+}
+
+/**
+ * Mark as spam: the Person that spam created goes again, but only a throwaway one: no other conversations, no
+ * email we sent them, no newsletter or list subscription, no group, no notes or tags, not an admin, no mailbox.
+ * Anyone we've actually dealt with stays. Not spam recreates them (ensurePerson). Returns true if removed.
+ */
+async function dropThrowawayPerson(conversationId: string): Promise<boolean> {
+  const conv = await prisma.conversation.findUnique({ where: { id: conversationId }, select: { personId: true } });
+  if (!conv?.personId) return false;
+  const p = await prisma.person.findUnique({
+    where: { id: conv.personId },
+    select: {
+      isAdmin: true, notes: true, tags: true, newsletter: { select: { id: true } },
+      _count: { select: { conversations: true, outboundEmails: true, listSubscriptions: true, groupMemberships: true, mailboxes: true } },
+    },
+  });
+  if (!p) return false;
+  const c = p._count;
+  const throwaway = !p.isAdmin && !p.notes?.trim() && p.tags.length === 0 && !p.newsletter
+    && c.conversations === 1 && c.outboundEmails === 0 && c.listSubscriptions === 0 && c.groupMemberships === 0 && c.mailboxes === 0;
+  if (!throwaway) return false;
+  await prisma.conversation.update({ where: { id: conversationId }, data: { personId: null } });
+  await prisma.person.delete({ where: { id: conv.personId } });
+  return true;
+}
+
+function manualScreening(verdict: 'legit' | 'spam', reason: string, route: ConversationFolder): Prisma.InputJsonValue {
+  return { verdict, reason, layer: 'manual', route, at: new Date().toISOString() };
+}
+
+/** The folder routing alone gives a conversation now: Inbox if its address is (now) an active mailbox. */
+function routeFor(conv: { recipient: string | null; channel: ConversationChannel }): { folder: ConversationFolder; mailbox?: string } {
+  if (!conv.recipient || conv.channel !== ConversationChannel.EMAIL) return { folder: ConversationFolder.INBOX };
+  if (conv.recipient.split('@')[0].startsWith('reply+')) return { folder: ConversationFolder.INBOX };
+  const box = mailboxForRecipient(conv.recipient);
+  return box ? { folder: ConversationFolder.INBOX, mailbox: box.key } : { folder: ConversationFolder.UNROUTED };
+}
+
+async function findForMove(id: string) {
+  const conv = await prisma.conversation.findUnique({
+    where: { id }, select: { id: true, folder: true, recipient: true, channel: true },
+  });
+  if (!conv) throw new ConversationError('Conversation not found', 404);
+  return conv;
+}
+
+/** Not spam: allow the sender from now on, and put the conversation where its address routes. */
+export async function markNotSpam(id: string, adminId?: string) {
+  const conv = await findForMove(id);
+  const sender = await firstSender(id);
+  if (sender) await SenderRuleService.setRule(SenderRuleKind.ALLOW, sender.fromEmail, false, adminId);
+  const route = routeFor(conv);
+  await prisma.conversation.update({
+    where: { id },
+    data: {
+      folder: route.folder,
+      ...(route.mailbox ? { mailbox: route.mailbox } : {}),
+      screening: manualScreening('legit', `Marked not spam${sender ? ` (${sender.fromEmail} allowed)` : ''}`, route.folder),
+    },
+  });
+  if (route.folder === ConversationFolder.INBOX) await ensurePerson(id);
+  return getConversation(id, false);
+}
+
+/** Mark as spam: block the sender (or their whole domain) from now on and move the conversation to Spam. */
+export async function markSpam(id: string, wholeDomain: boolean, adminId?: string) {
+  const conv = await findForMove(id);
+  const sender = await firstSender(id);
+  if (!sender) throw new ConversationError('Only conversations someone sent us can be marked as spam');
+  const domain = sender.fromEmail.split('@')[1] ?? '';
+  if (wholeDomain && SenderRuleService.isSharedDomain(domain)) {
+    throw new ConversationError(`${domain} is used by millions of people, so it can’t be blocked as a whole. Block just this sender instead.`);
+  }
+  const rule = await SenderRuleService.setRule(SenderRuleKind.BLOCK, sender.fromEmail, wholeDomain, adminId);
+  // An earlier "Not spam" on this exact address would otherwise beat the new domain block
+  if (wholeDomain) await SenderRuleService.removeAllow(sender.fromEmail);
+  await prisma.conversation.update({
+    where: { id },
+    data: {
+      folder: ConversationFolder.SPAM,
+      screening: manualScreening('spam', `Marked as spam${rule ? ` (${rule.pattern} blocked)` : ''}`, routeFor(conv).folder),
+    },
+  });
+  const personRemoved = await dropThrowawayPerson(id);
+
+  // The block also covers mail already waiting in Unrouted. Inbox conversations stay put: they were accepted,
+  // and a block shouldn't quietly pull a real conversation out of the Inbox
+  const fromMatch = { messages: { some: { direction: MessageDirection.INBOUND, fromEmail: SenderRuleService.senderFilter(sender.fromEmail, wholeDomain) } } };
+  const [swept, leftInInbox] = await Promise.all([
+    prisma.conversation.updateMany({
+      where: { id: { not: id }, folder: ConversationFolder.UNROUTED, ...fromMatch },
+      data: {
+        folder: ConversationFolder.SPAM,
+        screening: manualScreening('spam', `Blocked sender${rule ? ` (${rule.pattern})` : ''}`, ConversationFolder.UNROUTED),
+      },
+    }),
+    prisma.conversation.count({ where: { id: { not: id }, folder: ConversationFolder.INBOX, ...fromMatch } }),
+  ]);
+  return { ...(await getConversation(id, false)), alsoMoved: swept.count, leftInInbox, personRemoved };
+}
+
+/** Move an Unrouted conversation into the Inbox (under its address's mailbox if there is one now, else the default). */
+export async function moveToInbox(id: string) {
+  const conv = await findForMove(id);
+  const route = routeFor(conv);
+  await prisma.conversation.update({
+    where: { id },
+    data: {
+      folder: ConversationFolder.INBOX,
+      ...(route.mailbox ? { mailbox: route.mailbox } : {}),
+      screening: manualScreening('legit', 'Moved to the Inbox', ConversationFolder.INBOX),
+    },
+  });
+  await ensurePerson(id);
+  return getConversation(id, false);
+}
+
+/** After a mailbox is created for an Unrouted address: move that address's conversations into it. */
+export async function adoptUnrouted(address: string, mailboxKey: string): Promise<number> {
+  const rows = await prisma.conversation.findMany({
+    where: { folder: ConversationFolder.UNROUTED, recipient: address.toLowerCase() },
+    select: { id: true },
+  });
+  for (const { id } of rows) {
+    await prisma.conversation.update({
+      where: { id },
+      data: {
+        folder: ConversationFolder.INBOX,
+        mailbox: mailboxKey,
+        screening: manualScreening('legit', `Moved into the new ${mailboxKey}@ mailbox`, ConversationFolder.INBOX),
+      },
+    });
+    await ensurePerson(id);
+  }
+  return rows.length;
+}
+
 // ─── Sending ──────────────────────────────────────────────────────────────────
 
 // ─── Recipients ───────────────────────────────────────────────────────────────
@@ -222,7 +419,7 @@ function parseList(v: unknown): string[] {
 }
 
 function isOurAddress(address: string): boolean {
-  return address.endsWith(`@${brand.domain}`) || mailboxes().some((m) => m.address === address);
+  return address.endsWith(`@${brand.domain}`) || allMailboxes().some((m) => m.address === address);
 }
 
 /** Validates and de-duplicates To/CC/BCC (an address appears once, in the first list it's in). */
@@ -286,14 +483,13 @@ async function sendOutbound(opts: {
   personId: string | null;
   recipients: Recipients;
   subject: string;
-  body: string;
+  bodyHtml: string;
   quoted: Parameters<typeof renderReply>[0]['quoted'];
   inReplyTo?: string | null;
   references?: string | null;
 }) {
   const { to, cc, bcc } = opts.recipients;
-  const signature = await getSetting(opts.mailbox.signatureKey);
-  const { html, text } = renderReply({ body: opts.body, signature, quoted: opts.quoted });
+  const { html, text } = renderReply({ bodyHtml: opts.bodyHtml, signature: opts.mailbox.signature || null, quoted: opts.quoted });
   const headers: Record<string, string> = {};
   if (opts.inReplyTo) headers['In-Reply-To'] = opts.inReplyTo;
   if (opts.references) headers['References'] = opts.references;
@@ -332,7 +528,7 @@ async function sendOutbound(opts: {
       ccEmails: cc,
       bccEmails: bcc,
       subject: opts.subject,
-      text: opts.body.trim(),
+      text: htmlToText(opts.bodyHtml), // what we wrote, without signature or quote (list previews, search)
       html,
       inReplyTo: opts.inReplyTo ?? null,
       references: opts.references ?? null,
@@ -342,14 +538,24 @@ async function sendOutbound(opts: {
 }
 
 export interface ReplyInput extends RecipientsInput {
-  body?: string;
+  html?: string;  // rich editor (preferred)
+  body?: string;  // plain text
   close?: boolean;
+}
+
+const MAX_BODY_HTML = 200_000;
+
+/** The written message as clean HTML, or a "write something first" error. */
+function messageBody(input: { html?: string; body?: string }, emptyError: string): string {
+  if ((input.html?.length ?? 0) > MAX_BODY_HTML) throw new ConversationError('That message is too long');
+  const bodyHtml = bodyToHtml({ html: input.html, text: input.body });
+  if (!htmlToText(bodyHtml)) throw new ConversationError(emptyError);
+  return bodyHtml;
 }
 
 /** Replies in a thread. To/CC default to reply-all (replyAllDefaults); pass them to override. */
 export async function reply(id: string, input: ReplyInput) {
-  const body = input.body ?? '';
-  if (!body.trim()) throw new ConversationError('Write a reply first');
+  const bodyHtml = messageBody(input, 'Write a reply first');
   const conv = await prisma.conversation.findUnique({
     where: { id },
     include: { messages: { orderBy: { createdAt: 'asc' } } },
@@ -371,11 +577,11 @@ export async function reply(id: string, input: ReplyInput) {
 
   await sendOutbound({
     conversationId: id,
-    mailbox: mailboxByKey(conv.mailbox),
+    mailbox: sendingMailbox(conv.mailbox), // a switched-off mailbox's threads answer from the default
     personId: conv.personId,
     recipients,
     subject: replySubject(conv.subject),
-    body,
+    bodyHtml,
     quoted: lastIn ? { fromName: lastIn.fromName, fromEmail: lastIn.fromEmail, date: lastIn.createdAt, text: lastIn.text } : null,
     inReplyTo: withIds.at(-1)?.messageIdHeader ?? null,
     references,
@@ -388,24 +594,26 @@ export async function reply(id: string, input: ReplyInput) {
       lastMessageAt: new Date(),
     },
   });
+  // Answering Unrouted or Spam mail means it's real: it joins the Inbox
+  if (conv.folder !== ConversationFolder.INBOX) await moveToInbox(id);
   return getConversation(id, false);
 }
 
 export interface ComposeInput extends RecipientsInput {
   name?: string;     // name for the first To address, if it's a new Person
   subject?: string;
-  body?: string;
+  html?: string;     // rich editor (preferred)
+  body?: string;     // plain text
   from?: string;     // mailbox key; default mailbox when omitted
   groupId?: string;  // set when the recipients came from a Group
 }
 
 export async function compose(input: ComposeInput) {
   const subject = input.subject?.trim() ?? '';
-  const body = input.body ?? '';
-  if (input.from !== undefined && !isMailboxKey(input.from)) throw new ConversationError('Unknown From address');
+  if (input.from !== undefined && !isActiveMailboxKey(input.from)) throw new ConversationError('Unknown or switched-off From address');
   const recipients = cleanRecipients(input);
   if (!subject) throw new ConversationError('Subject is required');
-  if (!body.trim()) throw new ConversationError('Write a message first');
+  const bodyHtml = messageBody(input, 'Write a message first');
   if (input.groupId && !(await groupExists(input.groupId))) throw new ConversationError('Group not found');
   await assertNotSuppressed(recipients);
 
@@ -424,7 +632,7 @@ export async function compose(input: ComposeInput) {
     },
   });
   try {
-    await sendOutbound({ conversationId: conv.id, mailbox, personId: person.id, recipients, subject, body, quoted: null });
+    await sendOutbound({ conversationId: conv.id, mailbox, personId: person.id, recipients, subject, bodyHtml, quoted: null });
   } catch (err) {
     // Don't leave an empty thread behind when the first send fails
     await prisma.conversation.delete({ where: { id: conv.id } });

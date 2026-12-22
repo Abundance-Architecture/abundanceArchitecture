@@ -3,8 +3,12 @@
 // quoted previous message. Deliberately NOT the branded newsletter layout — one-to-one mail
 // should look like a person wrote it (better for readers and for deliverability).
 
+// Part 3: the body (and signature) are HTML from the admin's rich editor, cleaned by cleanComposedHtml; the
+// plain-text part is generated from it. Plain text is still accepted (bodyToHtml) for older callers.
+
 import { escapeHtml } from './layout';
 import { brand } from '../brand';
+import { cleanComposedHtml, htmlToText, looksLikeHtml } from './html';
 
 export interface QuotedMessage {
   fromName: string | null;
@@ -14,7 +18,9 @@ export interface QuotedMessage {
 }
 
 export interface ReplyInput {
-  body: string;
+  /** Clean HTML (bodyToHtml) */
+  bodyHtml: string;
+  /** Stored signature: HTML, or the older plain text with [text](url) links */
   signature: string | null;
   quoted?: QuotedMessage | null;
 }
@@ -51,11 +57,6 @@ export function linkifyHtml(text: string): string {
   return out.replace(/\n/g, '<br>');
 }
 
-/** Plain-text counterpart: `[text](url)` → `text (url)`; bare URLs unchanged. */
-export function linksToText(text: string): string {
-  return text.replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)');
-}
-
 function paragraphs(text: string): string {
   return text
     .trim()
@@ -70,22 +71,36 @@ function attribution(q: QuotedMessage): string {
   return `On ${when}, ${who} wrote:`;
 }
 
-export function renderReply({ body, signature, quoted }: ReplyInput): { html: string; text: string } {
+/** The message body as clean HTML: editor HTML when given, else plain text as paragraphs with links. */
+export function bodyToHtml(input: { html?: string | null; text?: string | null }): string {
+  if (input.html?.trim()) return cleanComposedHtml(input.html);
+  return input.text?.trim() ? paragraphs(input.text) : '';
+}
+
+/** A stored signature as clean HTML (signatures saved before part 3 are plain text with [text](url) links). */
+export function signatureToHtml(signature: string | null | undefined): string {
   const sig = signature?.trim();
+  if (!sig) return '';
+  return looksLikeHtml(sig) ? cleanComposedHtml(sig) : `<p style="margin:0;">${linkifyHtml(sig)}</p>`;
+}
+
+export function renderReply({ bodyHtml, signature, quoted }: ReplyInput): { html: string; text: string } {
+  const sig = signatureToHtml(signature);
+  // class="aa_quote" marks our quoted history, so the admin view collapses it like Gmail's
   const html = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
 <body style="margin:0;padding:16px;font-family:${FONT};font-size:15px;line-height:1.55;color:${brand.colors.ink};">
-${paragraphs(body)}
-${sig ? `<p style="margin:18px 0 0;color:${brand.colors.inkLight};">${linkifyHtml(sig)}</p>` : ''}
-${quoted ? `<div style="margin-top:24px;color:${brand.colors.inkLight};font-size:14px;">
+${bodyHtml}
+${sig ? `<div style="margin:18px 0 0;color:${brand.colors.inkLight};">${sig}</div>` : ''}
+${quoted ? `<div class="aa_quote" style="margin-top:24px;color:${brand.colors.inkLight};font-size:14px;">
   <p style="margin:0 0 8px;">${escapeHtml(attribution(quoted))}</p>
   <blockquote style="margin:0;padding:0 0 0 12px;border-left:2px solid ${brand.colors.rule};">${paragraphs(quoted.text)}</blockquote>
 </div>` : ''}
 </body></html>`;
 
   const text = [
-    linksToText(body.trim()),
-    ...(sig ? ['', linksToText(sig)] : []),
+    htmlToText(bodyHtml),
+    ...(sig ? ['', htmlToText(sig)] : []),
     ...(quoted ? ['', attribution(quoted), ...quoted.text.trim().split('\n').map((l) => `> ${l}`)] : []),
   ].join('\n');
 

@@ -3,7 +3,7 @@
 
 import prisma from '../db';
 import { brand } from '../lib/brand';
-import { SETTINGS, SettingDefinition, SettingKey, settingDefinition } from '../lib/settings';
+import { SETTINGS, SettingDefinition, SettingKey, resolveDefinition, settingDefinition } from '../lib/settings';
 
 export type SettingSource = 'saved' | 'env' | 'default';
 
@@ -28,7 +28,7 @@ export async function getSetting(key: SettingKey): Promise<string | null> {
 
 export async function listSettings(): Promise<ResolvedSetting[]> {
   const rows = await prisma.setting.findMany({ where: { siteKey: brand.siteKey } });
-  return (SETTINGS as readonly SettingDefinition[]).map((def) => {
+  return (SETTINGS as readonly SettingDefinition[]).map(resolveDefinition).map((def) => {
     const row = rows.find((r) => r.key === def.key);
     if (row && row.value.trim()) {
       return { ...def, value: row.value, source: 'saved', updatedAt: row.updatedAt.toISOString() };

@@ -1,10 +1,19 @@
 # Email v2
 
-*Started 2026-12-12 with Karl. Status: **spec, not started.** Each part is one PR on a branch off `main`,
+*Started 2026-12-12 with Karl. Status: **part 1 live; part 2 built (awaiting test); part 3 built (2026-12-22).** Each part is one PR on a branch off `main`,
 tested on Railway `staging` (repointed from the paused site draft) before prod. Reference implementation for
 HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guide current.*
 
-## Resume here (end of 2026-12-12)
+## Resume here (updated 2026-12-22)
+
+**2026-12-22:** Karl is moving the repos to a GitHub org ("Abundance Architecture": AA, knowledgeCommons, HUV, FMW)
+and switching Railway to `main` = staging, `release` = production, with PR environments for feature branches
+(PR into `main`). Part 2 will be the first PR through that flow: its PR environment is where the 2a fixture test
+below happens. **Part 3 is built on `feat/email-v2-part3`** (see Part 3 below); its PR follows part 2's.
+PR environments need, on staging (inherited): `SEED_SAMPLE_DATA=true`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`,
+`EMAIL_MODE=redirect`, Turnstile test keys. `public/admin/` is no longer committed (Railway builds it).
+
+*Earlier (2026-12-13):*
 
 **Where we are:** part 1 is built and pushed on `feat/email-v2` (commit `cbcc3b7`). Docs PR #32 (shared docs to
 `main`) is open, not merged; `feat/email-v2` is branched from it, so it contains #32's commits.
@@ -22,11 +31,16 @@ HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guid
 
 **Next, in order:**
 1. ☑ Karl tested part 1 + the 2026-12-13 additions on staging: all good (2026-12-13)
-2. ◐ PR `feat/email-v2` → `main` opened 2026-12-13 (carries docs PR #32). After Karl merges: check the prod deploy
-   + both migrations, Karl sets Default From = karl@ on prod. Prod migration drops `contact_message`: checked
-   2026-12-13 that all 4 legacy rows exist as CONTACT_FORM conversations
-3. **Talk with Karl about the multi-mailbox DB design before building part 2** (include per-recipient delivery
-   status, see "Message model" under Part 1)
+2. ☑ **Part 1 shipped to production 2026-12-13** (PR #33, also merged #32). Both migrations applied, site + admin
+   up. ☐ Karl: set Default From = karl@ on prod. (`contact_message` dropped; its 4 rows were already conversations)
+   Part 2 works on branch `feat/email-v2-part2`; repoint staging to it when there's something to test
+3. ☑ Mailbox design agreed with Karl (2026-12-13, §2 below). ☑ Mailboxes in the DB built (2b core, §2 "Built").
+   ☑ 2a built 2026-12-13 (folders, Unrouted/Spam, sender rules, digest, purge, alert endpoint, Worker v2 code;
+   see "2a built" under the PR plan). ☐ Staging: Karl deploys `feat/email-v2-part2`; Claude POSTs signed fixtures
+   to staging's `/api/inbound-email`; Karl clicks through Inbox → Unrouted/Spam, Settings → Mailboxes,
+   Groups/People compose. ☐ Prod: merge (ask first), THEN deploy Worker v2 (`cd worker && npx wrangler deploy`,
+   needs Karl's `npx wrangler login`), then a real-mail test (knowledgescout@ → Unrouted → Create mailbox).
+   ☐ Check whether Resend reports per-recipient delivery
 4. Optional: rename the staging host `draft.` → `staging.abundancearchitecture.world`
 
 **Copying prod → staging DB (worked 2026-12-12):** use the Bash tool (PowerShell redirection re-encodes files),
@@ -90,6 +104,40 @@ status for shared sends is a possible later `message_recipient` table; decide wi
 - Renaming never changes the email subject on replies (threading relies on it)
 
 ## Part 3: HTML display + rich compose
+
+**Built 2026-12-22 on `feat/email-v2-part3`** (branched from `feat/email-v2-part2`, so its PR shows only its own
+changes once part 2 is merged). Local checks: 23 sanitizer checks + 16 end-to-end checks on the dev DB (HTML-only
+inbound, display, rich reply/compose, blank body, plain-text fallback, legacy + HTML signatures), all pass.
+Not yet looked at in a browser: first visual check is on the PR environment.
+- Server `lib/email/html.ts`: `prepareInboundHtml` (sanitize-html allowlist; scripts/forms/handlers/unknown schemes
+  removed; links → new tab, `noopener noreferrer`; remote images stripped unless `?images=1`; quote cut at Gmail
+  `gmail_quote`, Apple `type=cite`, Outlook `divRplyFwdMsg`/`appendonsend`, Yahoo, Thunderbird and our own
+  `aa_quote`, unless `?quoted=1`; wrapped in a document whose CSP allows only data: images (+ https: when asked)
+  and inline styles), `cleanComposedHtml` (editor allowlist + email-safe inline styles), `htmlToText` (shared;
+  replaces InboundService's own)
+- `GET /api/inbox/messages/:id/html` returns `{ html, hasQuoted, remoteImages }`. The conversation detail no longer
+  ships raw `html`; each message has `hasHtml`
+- Reply/compose accept `html` (plain `body` still works). Stored `message.text` = the body as text; the send's text
+  part = body + signature + quote, generated from the HTML
+- Signatures: saved as clean HTML (limit 4000). Older plain-text signatures with `[text](url)` links convert when
+  read (sending, and the Settings editor), so no data migration; they become HTML the next time they're saved
+- Admin: `RichEditor.tsx` (TipTap 3: bold, italic, underline, strike, link, headings, lists, quote, code; Ctrl+Enter
+  sends a reply) in Reply, Compose and Settings → Mailboxes; `MessageHtml.tsx` shows the sanitized HTML in a
+  frame that sizes itself, with "Load images", "Show quoted text" and "Plain text"
+- **Deviation from the spec:** the frame's sandbox has `allow-same-origin` (still no `allow-scripts`), so the
+  admin page can measure the content height instead of a fixed-height scrolling box. Without allow-scripts
+  nothing in the frame can run; sanitizing and the CSP are the other two walls. The sent-email view
+  (`EmailView.tsx`) keeps its fixed-height frame
+- Outbound HTML keeps the personal reply layout (`lib/email/reply.ts`), not the branded newsletter template
+  (`templates.ts`): one-to-one mail should look like a person wrote it, as part 1 decided
+- Packages: `sanitize-html ~2.17.0` (2.18+ needs Node 22), TipTap 3 (client). Logged in SHARED_FEEDBACK
+- Also on this branch: `public/admin/` no longer committed (Railway builds it), and `scripts/seed-sample.ts`
+  (sample data for PR environments, run from railway.toml's startCommand; see `.env.example`)
+- Test on the PR environment: HTML email shows formatted with image hidden → Load images → Show quoted; Plain
+  text toggle; reply with bold/list/link → check it in a real mail client (Gmail + Outlook) via redirect mode;
+  edit a signature in Settings → Mailboxes and send; old plain-text signature still shows its link
+
+Spec as agreed (2026-12-12):
 
 - **Display:** render `Message.html` when present, in a sandboxed `<iframe srcdoc>` (no `allow-scripts`, no
   same-origin), after server-side sanitizing (`sanitize-html` or DOMPurify on jsdom; pick one, log it in
@@ -167,26 +215,71 @@ Cloudflare destination; `karl@` and `knowledgeScout@` re-tested and both arrive.
 
 ### 2. Mailboxes in the DB
 
+**Design decisions (Karl, 2026-12-13).** This email component is meant to be reused by the knowledge commons,
+which will have many users, so the model must work beyond a single admin.
+1. A mailbox is a record with a **kind**: `SHARED` (site address, e.g. `hello@`; anyone with access answers from
+   it), `PERSONAL` (one person's address, e.g. `karl@`; sends without the `reply+c-` Reply-To so people see the
+   real address), `AUTOMATED` (mail goes to software, e.g. `knowledgescout@` → the commons; defined now, built
+   when the commons needs it)
+2. **One PERSONAL mailbox per user for now** (Karl: "each user can only have one AA or commons email"). Enforced
+   in the service, not with a DB constraint, so it's a one-line change to lift. A user can access **many SHARED**
+   mailboxes. Access table (`MailboxAccess`: mailbox × person × role) arrives with accounts; default then: shared
+   visible to all admins, personal only to its owner. Nothing to build for access in part 2 (Karl is the only user)
+3. Mail addressed to several of our mailboxes at once is **one conversation** (inbound dedupes on Message-ID
+   already), filed under the PERSONAL mailbox if one is among the recipients, else the first; record all of our
+   addresses it was sent to
+4. Per-recipient delivery status: only if Resend reports delivery per recipient for multi-recipient sends
+   (**check before building**). If yes: `MessageRecipient` (message × address × to/cc/bcc × person × status)
+5. Retire = deactivate, never delete: conversations stay readable, no sending from it, new mail → Unrouted,
+   reactivate any time
+
 New model:
 
 ```prisma
+enum MailboxKind { SHARED PERSONAL AUTOMATED }
+
 model Mailbox {
-  id          String   @id @default(cuid())
-  siteKey     String   @map("site_key")
-  key         String   // local part, lowercase; stored on Conversation.mailbox (unchanged)
-  name        String   // display name in From
-  personal    Boolean  @default(false) // no reply+c- Reply-To (see brand.ts)
-  signature   String   @default("")
-  isDefault   Boolean  @default(false) @map("is_default") // the site address (hello@); exactly one
-  active      Boolean  @default(true)  // inactive: mail goes to Unrouted, hidden from Compose From
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  id            String      @id @default(cuid())
+  siteKey       String      @map("site_key")
+  key           String      // local part, lowercase; stored on Conversation.mailbox (unchanged)
+  kind          MailboxKind @default(SHARED)
+  name          String      // display name in From
+  ownerId       String?     @map("owner_id") // Person; PERSONAL only, one PERSONAL per owner (service rule)
+  signature     String      @default("")
+  notifyEmail   String?     @map("notify_email") // where "[AA Email]" notices go; null = ADMIN_NOTIFY_EMAIL
+  isDefault     Boolean     @default(false) @map("is_default") // the site address (hello@); exactly one
+  active        Boolean     @default(true)  // inactive: mail goes to Unrouted, hidden from Compose From
+  createdAt     DateTime    @default(now()) @map("created_at")
+  updatedAt     DateTime    @updatedAt @map("updated_at")
   @@unique([siteKey, key])
   @@map("mailbox")
 }
 ```
 
-- Migration seeds `hello` (default) and `karl` from `brand.mailboxes`, copying the existing
+Seed: `hello` (SHARED, default), `karl` (PERSONAL, owner = Karl's admin Person).
+
+**Built 2026-12-13 (branch `feat/email-v2-part2`, not yet on staging):**
+- Migration `20261213181335_mailboxes` creates the table only. Seeding runs at startup in `MailboxService.init()`
+  (before `app.listen`) when the site has no mailboxes: from `brand.mailboxes`, signature = the saved legacy
+  `inbox.signature` / `inbox.signature.<key>` setting if any, else brand's. PERSONAL owner = the oldest admin
+  Person; with no admin yet it seeds as SHARED and logs a warning
+- `lib/email/mailboxes.ts` is an in-memory cache reloaded on every MailboxService write (one app instance per
+  environment; a hand edit in the DB shows after restart). `mailboxes()` = active, `allMailboxes()`,
+  `isActiveMailboxKey`, `sendingMailbox(key)` (switched off → default)
+- The default (site) mailbox: address follows `EMAIL_FROM`, From name from the DB; must stay SHARED and active.
+  Moving "default" to another mailbox isn't offered (Compose's default is the separate `inbox.defaultFrom` setting)
+- Keys are fixed once created. Reserved: reply, notify, dmarc, postmaster, abuse, noreply, no-reply,
+  mailer-daemon, bounce(s)
+- `notifyEmail` per mailbox → `notifyAdmin(…, { to })`
+- Signature settings removed from the registry (rows stay in `setting`, unused after seeding). `inbox.defaultFrom`
+  choices are live (`choices()` in the registry → `resolveDefinition`)
+- Admin: `/api/mailboxes` (GET list + owners + domain, POST, PATCH), Settings → Mailboxes tab. Inbox mailbox list
+  includes switched-off mailboxes that hold conversations (filter only, marked "(off)"); Compose sends from active
+- Local checks 22/22 (seed, idempotent, every rule, cache, live select choices)
+- Still to do in 2b: "Create mailbox from this address" (needs Unrouted, so with 2a); multi-mailbox inbound filing
+  (decision 3); remove `APP_LOCAL_PARTS` (with Worker v2); porting guide
+
+- Original plan: migration seeds `hello` (default) and `karl` from `brand.mailboxes`, copying the existing
   `inbox.signature` / `inbox.signature.karl` settings into `signature`. `brand.mailboxes` then becomes the
   seed for a fresh site only (porting), not the runtime source
 - `lib/email/mailboxes.ts` keeps its API (`mailboxes()`, `mailboxByKey()`, `mailboxForRecipient()`…) but reads
@@ -297,6 +390,28 @@ Part 2 may split into 2a + 2b:
    this address". Remove `APP_LOCAL_PARTS` everywhere; update porting guide and brand.ts comment
 3. **(5) Spam screening.** Layers A–C, `SpamLabel`, settings (model, threshold, on/off), health panel.
    Ships switched off; turn on after a week of reviewing its verdicts in log-only mode
+
+**2a built 2026-12-13 (branch `feat/email-v2-part2`):**
+- Schema (migration `…_conversation_folders`): `Conversation.folder` (INBOX/UNROUTED/SPAM), `recipient` (address a
+  new inbound thread was sent to), `screening` JSON `{verdict, reason, layer: routing|rules|manual, route, at}`;
+  `SenderRule` (ALLOW/BLOCK; pattern = address or `@domain`; address rules beat domain rules)
+- Inbound (`InboundService`): `dmarc@` ignored (count in the log only). New thread: mailbox = `routeRecipients`
+  over envelope + To + Cc (PERSONAL preferred, then first active); `reply+…` and newsletter replies → default;
+  none → UNROUTED; BLOCK rule → SPAM (wins over routing). Threads keep their folder. Person + `[AA Email]` notice
+  only for INBOX. Subject threading also matches person-less threads by sender. Worker v2 signals
+  (`authResults`, `listUnsubscribe`, `linkDomains`) stored in `message.meta` for part 5
+- Actions: Not spam (ALLOW sender; back to where routing puts it), Mark as spam (BLOCK address or whole domain),
+  Move to Inbox, reply from Unrouted/Spam moves it to the Inbox, "Create mailbox" from an Unrouted address (POST
+  `/api/mailboxes` with `adoptUnrouted: true`). Admin: Inbox tabs Unrouted / Spam (counts in `summary`),
+  Unrouted grouped by address, folder banner on a thread, sender rules list in Settings → Mailboxes
+- Jobs (`jobs/inboundMaintenance.ts`, 14:00 UTC daily): `[AA Unrouted]` digest of the last 24 h (none if empty);
+  purge Unrouted/Spam untouched 30 days
+- `POST /api/inbound-email/alert` (same HMAC): `[AA Alert] Raw backup forward failing`, at most hourly
+- Worker v2 (`worker/`): posts every address on DOMAIN, adds the signals, reports forward failure.
+  `APP_LOCAL_PARTS` removed from wrangler.toml. **Deploy only after the app is on prod**
+- Local checks 23/23 (routing, multi-mailbox filing, rules incl. domain + allow override, adopt, move, summary,
+  digest, purge)
+- Not in 2a: Health panel (§6), DMARC fail → Spam and the AI layer (part 5)
 
 Staging can't receive real mail (one Worker, prod domain). Test with a script that POSTs signed payloads to
 staging's `/api/inbound-email` (fixtures: known sender, unknown mailbox, spam, phishing, DMARC fail, injection
