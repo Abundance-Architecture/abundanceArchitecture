@@ -11,7 +11,8 @@ import * as SenderRuleService from './SenderRuleService';
 import { upsertPerson } from './PersonService';
 import { groupExists } from './GroupService';
 import { getSetting } from './SettingsService';
-import { renderReply, replySubject } from '../lib/email/reply';
+import { bodyToHtml, renderReply, replySubject } from '../lib/email/reply';
+import { PreparedHtml, htmlToText, prepareInboundHtml } from '../lib/email/html';
 import { emailFromAddress } from '../lib/email/config';
 import {
   Mailbox, allMailboxes, defaultMailbox, isActiveMailboxKey, isMailboxKey, mailboxByKey, mailboxForRecipient, sendingMailbox,
@@ -215,7 +216,17 @@ export async function getConversation(id: string, markRead = true) {
     await prisma.conversation.update({ where: { id }, data: { unread: false } });
     conv.unread = false;
   }
-  return { ...conv, replyAll: replyAllDefaults(conv.messages) };
+  // Raw HTML stays on the server: the admin fetches a sanitized copy per message (messageHtml)
+  const messages = conv.messages.map(({ html, ...m }) => ({ ...m, hasHtml: !!html?.trim() }));
+  return { ...conv, messages, replyAll: replyAllDefaults(conv.messages) };
+}
+
+/** A message's HTML, sanitized for the admin's sandboxed frame. Remote images and quoted history only on request. */
+export async function messageHtml(messageId: string, opts: { images?: boolean; quoted?: boolean }): Promise<PreparedHtml> {
+  const m = await prisma.message.findUnique({ where: { id: messageId }, select: { html: true } });
+  if (!m) throw new ConversationError('Message not found', 404);
+  if (!m.html?.trim()) throw new ConversationError('This message has no HTML version', 404);
+  return prepareInboundHtml(m.html, opts);
 }
 
 export async function setStatus(id: string, status: ConversationStatus) {
@@ -446,13 +457,13 @@ async function sendOutbound(opts: {
   personId: string | null;
   recipients: Recipients;
   subject: string;
-  body: string;
+  bodyHtml: string;
   quoted: Parameters<typeof renderReply>[0]['quoted'];
   inReplyTo?: string | null;
   references?: string | null;
 }) {
   const { to, cc, bcc } = opts.recipients;
-  const { html, text } = renderReply({ body: opts.body, signature: opts.mailbox.signature || null, quoted: opts.quoted });
+  const { html, text } = renderReply({ bodyHtml: opts.bodyHtml, signature: opts.mailbox.signature || null, quoted: opts.quoted });
   const headers: Record<string, string> = {};
   if (opts.inReplyTo) headers['In-Reply-To'] = opts.inReplyTo;
   if (opts.references) headers['References'] = opts.references;
@@ -491,7 +502,7 @@ async function sendOutbound(opts: {
       ccEmails: cc,
       bccEmails: bcc,
       subject: opts.subject,
-      text: opts.body.trim(),
+      text: htmlToText(opts.bodyHtml), // what we wrote, without signature or quote (list previews, search)
       html,
       inReplyTo: opts.inReplyTo ?? null,
       references: opts.references ?? null,
@@ -501,14 +512,24 @@ async function sendOutbound(opts: {
 }
 
 export interface ReplyInput extends RecipientsInput {
-  body?: string;
+  html?: string;  // rich editor (preferred)
+  body?: string;  // plain text
   close?: boolean;
+}
+
+const MAX_BODY_HTML = 200_000;
+
+/** The written message as clean HTML, or a "write something first" error. */
+function messageBody(input: { html?: string; body?: string }, emptyError: string): string {
+  if ((input.html?.length ?? 0) > MAX_BODY_HTML) throw new ConversationError('That message is too long');
+  const bodyHtml = bodyToHtml({ html: input.html, text: input.body });
+  if (!htmlToText(bodyHtml)) throw new ConversationError(emptyError);
+  return bodyHtml;
 }
 
 /** Replies in a thread. To/CC default to reply-all (replyAllDefaults); pass them to override. */
 export async function reply(id: string, input: ReplyInput) {
-  const body = input.body ?? '';
-  if (!body.trim()) throw new ConversationError('Write a reply first');
+  const bodyHtml = messageBody(input, 'Write a reply first');
   const conv = await prisma.conversation.findUnique({
     where: { id },
     include: { messages: { orderBy: { createdAt: 'asc' } } },
@@ -534,7 +555,7 @@ export async function reply(id: string, input: ReplyInput) {
     personId: conv.personId,
     recipients,
     subject: replySubject(conv.subject),
-    body,
+    bodyHtml,
     quoted: lastIn ? { fromName: lastIn.fromName, fromEmail: lastIn.fromEmail, date: lastIn.createdAt, text: lastIn.text } : null,
     inReplyTo: withIds.at(-1)?.messageIdHeader ?? null,
     references,
@@ -555,18 +576,18 @@ export async function reply(id: string, input: ReplyInput) {
 export interface ComposeInput extends RecipientsInput {
   name?: string;     // name for the first To address, if it's a new Person
   subject?: string;
-  body?: string;
+  html?: string;     // rich editor (preferred)
+  body?: string;     // plain text
   from?: string;     // mailbox key; default mailbox when omitted
   groupId?: string;  // set when the recipients came from a Group
 }
 
 export async function compose(input: ComposeInput) {
   const subject = input.subject?.trim() ?? '';
-  const body = input.body ?? '';
   if (input.from !== undefined && !isActiveMailboxKey(input.from)) throw new ConversationError('Unknown or switched-off From address');
   const recipients = cleanRecipients(input);
   if (!subject) throw new ConversationError('Subject is required');
-  if (!body.trim()) throw new ConversationError('Write a message first');
+  const bodyHtml = messageBody(input, 'Write a message first');
   if (input.groupId && !(await groupExists(input.groupId))) throw new ConversationError('Group not found');
   await assertNotSuppressed(recipients);
 
@@ -585,7 +606,7 @@ export async function compose(input: ComposeInput) {
     },
   });
   try {
-    await sendOutbound({ conversationId: conv.id, mailbox, personId: person.id, recipients, subject, body, quoted: null });
+    await sendOutbound({ conversationId: conv.id, mailbox, personId: person.id, recipients, subject, bodyHtml, quoted: null });
   } catch (err) {
     // Don't leave an empty thread behind when the first send fails
     await prisma.conversation.delete({ where: { id: conv.id } });

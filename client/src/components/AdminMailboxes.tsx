@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiFetch } from '../api';
+import RichEditor from './RichEditor';
 
 // Settings → Mailboxes: the addresses that receive into the Inbox and send from Compose.
 // Server rules live in server/src/services/MailboxService.ts.
@@ -145,12 +146,12 @@ function MailboxFields({ draft, setDraft, owners, isDefault }: {
           </label>
         )}
       </div>
-      <label style={styles.field}>
+      {/* A div, not a label: a label would forward clicks to the editor's first toolbar button */}
+      <div style={styles.field}>
         <span style={styles.label}>Signature</span>
-        <span style={styles.help}>Added below every email sent from this mailbox. Links: paste a URL, or use [link text](https://…).</span>
-        <textarea rows={3} maxLength={500} value={draft.signature} onChange={(e) => set({ signature: e.target.value })}
-          style={{ ...styles.input, resize: 'vertical' }} />
-      </label>
+        <span style={styles.help}>Added below every email sent from this mailbox. To link text, select it and press 🔗.</span>
+        <RichEditor value={draft.signature} onChange={(html) => set({ signature: html })} minHeight={70} compact />
+      </div>
       <label style={styles.field}>
         <span style={styles.label}>Send new-mail notices to</span>
         <span style={styles.help}>Where the “new email” notice goes. Leave empty to use the site’s admin notify address.</span>

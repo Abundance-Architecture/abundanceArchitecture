@@ -178,3 +178,17 @@ both CLAUDE.md gotchas with: "`public/admin/` is build output, gitignored; Railw
 `npm run build` locally only to test the built SPA."
 **Workaround used:** AA stopped tracking `public/admin/` on `feat/email-v2-part3` (2026-12-22); the first staging
 deploy confirms it.
+
+## [2026-12-22] SHARED_TECH_STACK.md
+**Site:** abundance-architecture
+**Type:** Suggestion
+**Section:** Version Pins / approved packages
+**Issue:** Email v2 part 3 (HTML mail display + rich compose) adds two packages that sites porting the email module
+will need: `sanitize-html` (server) to clean received HTML before showing it and to clean editor output before
+sending, and TipTap 3 (`@tiptap/react`, `@tiptap/pm`, `@tiptap/starter-kit`, `@tiptap/extensions`; client) as the
+rich-text editor. `sanitize-html` 2.18+ requires Node ≥ 22.12, so it is pinned `~2.17.0` (with
+`@types/sanitize-html ~2.16.0`) while local dev is on Node 20, the same pattern as `marked@^15`. DOMPurify on jsdom
+was the alternative and is much heavier on the server.
+**Suggested fix:** List both as the standard choices for email HTML, and add `sanitize-html` to the packages to
+unpin when local dev moves to Node 22+.
+**Workaround used:** Added to AA on `feat/email-v2-part3`.

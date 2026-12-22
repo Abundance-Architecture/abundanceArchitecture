@@ -21,6 +21,7 @@ import * as SenderRuleService from './SenderRuleService';
 import { upsertPerson } from './PersonService';
 import { brand } from '../lib/brand';
 import { splitQuotedReply } from '../lib/email/quotes';
+import { htmlToText } from '../lib/email/html';
 import { defaultMailbox, isIgnoredSystemAddress, mailboxByKey, routeRecipients } from '../lib/email/mailboxes';
 
 export interface InboundPayload {
@@ -87,17 +88,6 @@ function isAutomated(p: InboundPayload): boolean {
   if (p.autoSubmitted && p.autoSubmitted.trim().toLowerCase() !== 'no') return true;
   if (p.precedence && /bulk|list|junk|auto_reply/i.test(p.precedence)) return true;
   return !!p.autoReply;
-}
-
-function htmlToText(html: string): string {
-  return html
-    .replace(/<(style|script)[\s\S]*?<\/\1>/gi, '')
-    .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h\d|tr)>/gi, '\n')
-    .replace(/<[^>]+>/g, '')
-    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
 }
 
 async function findThread(p: InboundPayload, fromEmail: string): Promise<{ id: string } | null> {

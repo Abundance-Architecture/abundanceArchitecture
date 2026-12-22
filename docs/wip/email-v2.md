@@ -1,10 +1,19 @@
 # Email v2
 
-*Started 2026-12-12 with Karl. Status: **spec, not started.** Each part is one PR on a branch off `main`,
+*Started 2026-12-12 with Karl. Status: **part 1 live; part 2 built (awaiting test); part 3 built (2026-12-22).** Each part is one PR on a branch off `main`,
 tested on Railway `staging` (repointed from the paused site draft) before prod. Reference implementation for
 HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guide current.*
 
-## Resume here (updated 2026-12-13)
+## Resume here (updated 2026-12-22)
+
+**2026-12-22:** Karl is moving the repos to a GitHub org ("Abundance Architecture": AA, knowledgeCommons, HUV, FMW)
+and switching Railway to `main` = staging, `release` = production, with PR environments for feature branches
+(PR into `main`). Part 2 will be the first PR through that flow: its PR environment is where the 2a fixture test
+below happens. **Part 3 is built on `feat/email-v2-part3`** (see Part 3 below); its PR follows part 2's.
+PR environments need, on staging (inherited): `SEED_SAMPLE_DATA=true`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`,
+`EMAIL_MODE=redirect`, Turnstile test keys. `public/admin/` is no longer committed (Railway builds it).
+
+*Earlier (2026-12-13):*
 
 **Where we are:** part 1 is built and pushed on `feat/email-v2` (commit `cbcc3b7`). Docs PR #32 (shared docs to
 `main`) is open, not merged; `feat/email-v2` is branched from it, so it contains #32's commits.
@@ -95,6 +104,40 @@ status for shared sends is a possible later `message_recipient` table; decide wi
 - Renaming never changes the email subject on replies (threading relies on it)
 
 ## Part 3: HTML display + rich compose
+
+**Built 2026-12-22 on `feat/email-v2-part3`** (branched from `feat/email-v2-part2`, so its PR shows only its own
+changes once part 2 is merged). Local checks: 23 sanitizer checks + 16 end-to-end checks on the dev DB (HTML-only
+inbound, display, rich reply/compose, blank body, plain-text fallback, legacy + HTML signatures), all pass.
+Not yet looked at in a browser: first visual check is on the PR environment.
+- Server `lib/email/html.ts`: `prepareInboundHtml` (sanitize-html allowlist; scripts/forms/handlers/unknown schemes
+  removed; links → new tab, `noopener noreferrer`; remote images stripped unless `?images=1`; quote cut at Gmail
+  `gmail_quote`, Apple `type=cite`, Outlook `divRplyFwdMsg`/`appendonsend`, Yahoo, Thunderbird and our own
+  `aa_quote`, unless `?quoted=1`; wrapped in a document whose CSP allows only data: images (+ https: when asked)
+  and inline styles), `cleanComposedHtml` (editor allowlist + email-safe inline styles), `htmlToText` (shared;
+  replaces InboundService's own)
+- `GET /api/inbox/messages/:id/html` returns `{ html, hasQuoted, remoteImages }`. The conversation detail no longer
+  ships raw `html`; each message has `hasHtml`
+- Reply/compose accept `html` (plain `body` still works). Stored `message.text` = the body as text; the send's text
+  part = body + signature + quote, generated from the HTML
+- Signatures: saved as clean HTML (limit 4000). Older plain-text signatures with `[text](url)` links convert when
+  read (sending, and the Settings editor), so no data migration; they become HTML the next time they're saved
+- Admin: `RichEditor.tsx` (TipTap 3: bold, italic, underline, strike, link, headings, lists, quote, code; Ctrl+Enter
+  sends a reply) in Reply, Compose and Settings → Mailboxes; `MessageHtml.tsx` shows the sanitized HTML in a
+  frame that sizes itself, with "Load images", "Show quoted text" and "Plain text"
+- **Deviation from the spec:** the frame's sandbox has `allow-same-origin` (still no `allow-scripts`), so the
+  admin page can measure the content height instead of a fixed-height scrolling box. Without allow-scripts
+  nothing in the frame can run; sanitizing and the CSP are the other two walls. The sent-email view
+  (`EmailView.tsx`) keeps its fixed-height frame
+- Outbound HTML keeps the personal reply layout (`lib/email/reply.ts`), not the branded newsletter template
+  (`templates.ts`): one-to-one mail should look like a person wrote it, as part 1 decided
+- Packages: `sanitize-html ~2.17.0` (2.18+ needs Node 22), TipTap 3 (client). Logged in SHARED_FEEDBACK
+- Also on this branch: `public/admin/` no longer committed (Railway builds it), and `scripts/seed-sample.ts`
+  (sample data for PR environments, run from railway.toml's startCommand; see `.env.example`)
+- Test on the PR environment: HTML email shows formatted with image hidden → Load images → Show quoted; Plain
+  text toggle; reply with bold/list/link → check it in a real mail client (Gmail + Outlook) via redirect mode;
+  edit a signature in Settings → Mailboxes and send; old plain-text signature still shows its link
+
+Spec as agreed (2026-12-12):
 
 - **Display:** render `Message.html` when present, in a sandboxed `<iframe srcdoc>` (no `allow-scripts`, no
   same-origin), after server-side sanitizing (`sanitize-html` or DOMPurify on jsdom; pick one, log it in

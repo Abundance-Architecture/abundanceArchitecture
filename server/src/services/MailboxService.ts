@@ -12,6 +12,8 @@ import { MailboxKind, Prisma } from '@prisma/client';
 import prisma from '../db';
 import { brand } from '../lib/brand';
 import { MailboxRow, allMailboxes, setMailboxCache } from '../lib/email/mailboxes';
+import { cleanComposedHtml, isBlankHtml, looksLikeHtml } from '../lib/email/html';
+import { signatureToHtml } from '../lib/email/reply';
 
 export class MailboxError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -25,7 +27,7 @@ const RESERVED_KEYS = new Set([
   'reply', 'notify', 'dmarc', 'postmaster', 'abuse', 'noreply', 'no-reply', 'mailer-daemon', 'bounce', 'bounces',
 ]);
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const MAX_SIGNATURE = 500;
+const MAX_SIGNATURE = 4000; // HTML from the rich editor (older signatures are plain text with [text](url) links)
 const MAX_NAME = 80;
 
 const SELECT = {
@@ -98,6 +100,7 @@ export async function list() {
   const addresses = new Map(allMailboxes().map((m) => [m.id, m.address]));
   return rows.map((r) => ({
     ...r,
+    signature: signatureToHtml(r.signature), // for the rich editor; older plain-text signatures convert here
     address: addresses.get(r.id) ?? `${r.key}@${brand.domain}`,
     conversations: counts.find((c) => c.mailbox === r.key)?._count._all ?? 0,
   }));
@@ -127,6 +130,13 @@ function text(value: unknown, label: string, max: number): string {
   const v = value.replace(/\r\n/g, '\n').trim();
   if (v.length > max) throw new MailboxError(`${label} must be ${max} characters or fewer`);
   return v;
+}
+
+/** Signatures are saved as clean HTML; plain text (with [text](url) links) is still accepted. */
+function cleanSignature(value: unknown): string {
+  const sig = text(value, 'Signature', MAX_SIGNATURE);
+  if (!looksLikeHtml(sig)) return sig;
+  return isBlankHtml(sig) ? '' : cleanComposedHtml(sig);
 }
 
 function cleanName(value: unknown): string {
@@ -180,7 +190,7 @@ export async function create(input: MailboxInput) {
       kind,
       name: cleanName(input.name),
       ownerId: await cleanOwner(kind, input.ownerId),
-      signature: input.signature === undefined ? '' : text(input.signature, 'Signature', MAX_SIGNATURE),
+      signature: input.signature === undefined ? '' : cleanSignature(input.signature),
       notifyEmail: input.notifyEmail === undefined ? null : cleanNotify(input.notifyEmail),
     },
   });
@@ -198,7 +208,7 @@ export async function update(id: string, input: MailboxInput) {
 
   const data: Prisma.MailboxUpdateInput = {};
   if (input.name !== undefined) data.name = cleanName(input.name);
-  if (input.signature !== undefined) data.signature = text(input.signature, 'Signature', MAX_SIGNATURE);
+  if (input.signature !== undefined) data.signature = cleanSignature(input.signature);
   if (input.notifyEmail !== undefined) data.notifyEmail = cleanNotify(input.notifyEmail);
 
   const kind = input.kind === undefined ? current.kind : cleanKind(input.kind);

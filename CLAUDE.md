@@ -55,7 +55,13 @@ post-incident review Karl wants to do.
   conversations/emails, selection style, phone format) SHIPPED to prod 2026-12-13 (PR #33). Mailbox design agreed
   2026-12-13; mailboxes-in-DB + part 2a (Unrouted/Spam folders, sender rules, Worker v2 code) built on
   `feat/email-v2-part2` (with Groups/People compose), awaiting staging test. Worker v2 deploys only AFTER the
-  app is on prod. Start from "Resume here" in the wip file**
+  app is on prod. Part 3 (HTML display + rich compose, TipTap + sanitize-html) built 2026-12-22 on
+  `feat/email-v2-part3` (branched from part 2), with the PR-environment sample seed and `public/admin/` no longer
+  committed. Start from "Resume here" in the wip file**
+- **Git + Railway flow change (Karl, started 2026-12-22):** repos move to a GitHub org "Abundance Architecture"
+  (AA, knowledgeCommons, HUV, FMW); `main` = staging, `release` = production, PR environments for feature branches.
+  Logged in SHARED_FEEDBACK. The two "Admin SPA build output committed" gotchas below are now out of date
+  (Railway builds `public/admin/`; it's gitignored on part 3's branch): logged in SHARED_FEEDBACK for Karl to fix
 - **Site draft (PAUSED 2026-12-12):** the concept will change a lot now that conversations move to the
   knowledge commons. Code and its docs (`docs/wip/site-draft.md`, `docs/wip/site-draft/`, `content/`) stay on
   branch `feat/site-draft` only; never merge it. Staging no longer needs to serve the draft (Karl: review link

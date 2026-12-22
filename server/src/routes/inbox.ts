@@ -1,5 +1,5 @@
 // src/routes/inbox.ts
-// Admin Inbox: conversations (list/search/detail), reply, compose, status changes.
+// Admin Inbox: conversations (list/search/detail), reply, compose, status changes, sanitized message HTML.
 
 import { Router, Request, Response, NextFunction } from 'express';
 import { ConversationStatus } from '@prisma/client';
@@ -74,7 +74,7 @@ router.post('/conversations', wrap(async (req, res) => {
   const b = (req.body ?? {}) as Record<string, unknown>;
   // to/cc/bcc: arrays of addresses (or one comma-separated string)
   res.status(201).json(await ConversationService.compose({
-    to: b.to, cc: b.cc, bcc: b.bcc, name: str(b.name), subject: str(b.subject), body: str(b.body),
+    to: b.to, cc: b.cc, bcc: b.bcc, name: str(b.name), subject: str(b.subject), html: str(b.html), body: str(b.body),
     from: str(b.from), groupId: str(b.groupId),
   }));
 }));
@@ -87,7 +87,15 @@ router.post('/conversations/:id/reply', wrap<{ id: string }>(async (req, res) =>
   // to/cc omitted = reply-all defaults (detail.replyAll); bcc is never defaulted
   const b = (req.body ?? {}) as Record<string, unknown>;
   res.json(await ConversationService.reply(req.params.id, {
-    body: str(b.body) ?? '', close: b.close === true, to: b.to, cc: b.cc, bcc: b.bcc,
+    html: str(b.html), body: str(b.body), close: b.close === true, to: b.to, cc: b.cc, bcc: b.bcc,
+  }));
+}));
+
+// A message's HTML, sanitized for a sandboxed frame. ?images=1 loads remote images; ?quoted=1 keeps the quoted history
+router.get('/messages/:id/html', wrap<{ id: string }>(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await ConversationService.messageHtml(req.params.id, {
+    images: req.query.images === '1', quoted: req.query.quoted === '1',
   }));
 }));
 

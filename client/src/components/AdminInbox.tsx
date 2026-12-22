@@ -5,6 +5,8 @@ import NewsletterInvite from './NewsletterInvite';
 import AddressListInput from './AddressListInput';
 import { conversationTitle } from '../conversationTitle';
 import { formatPhone } from '../phone';
+import RichEditor, { isBlankHtml } from './RichEditor';
+import MessageHtml from './MessageHtml';
 
 type Status = 'OPEN' | 'WAITING' | 'CLOSED';
 type Filter = 'open' | 'waiting' | 'closed' | 'all';
@@ -48,6 +50,7 @@ interface Message {
   subject: string;
   text: string;
   quotedText: string | null;
+  hasHtml: boolean; // fetch the sanitized HTML from /api/inbox/messages/:id/html
   createdAt: string;
   meta: { phone?: string } | null;
   attachments: { filename: string; contentType: string; size: number }[] | null;
@@ -559,7 +562,7 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
     setNotice({ text: 'Sending…' });
     try {
       const d = await apiFetch<Detail>(`/api/inbox/conversations/${id}/reply`, {
-        method: 'POST', body: JSON.stringify({ body, close, to, cc, bcc }),
+        method: 'POST', body: JSON.stringify({ html: body, close, to, cc, bcc }),
       });
       setDetail(d);
       loadRecipients(d);
@@ -625,8 +628,7 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
             </div>
             <Participants m={m} />
             {m.meta?.phone && <div style={styles.msgExtra}>📞 {formatPhone(m.meta.phone)}</div>}
-            <div style={styles.msgBody}>{m.text}</div>
-            {m.quotedText && <QuotedText text={m.quotedText} />}
+            <MessageContent m={m} />
             {m.attachments && m.attachments.length > 0 && (
               <div style={styles.msgExtra}>📎 {m.attachments.map((a) => a.filename).join(', ')} <em>(see the original in your email inbox)</em></div>
             )}
@@ -645,9 +647,9 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
         <AddressListInput label="To" value={to} onChange={setTo} />
         <AddressListInput label="Cc" value={cc} onChange={setCc} placeholder="Add people to copy" />
         {showBcc && <AddressListInput label="Bcc" value={bcc} onChange={setBcc} placeholder="Hidden recipients" />}
-        <textarea value={body} onChange={(e) => { setBody(e.target.value); setNotice(null); }}
+        <RichEditor value={body} onChange={(html) => { setBody(html); setNotice(null); }} minHeight={130} maxHeight={320}
           placeholder={`Reply from ${fromAddress}… (signature is added automatically)`}
-          style={styles.replyInput} rows={6} />
+          onSubmit={() => { if (!busy && !isBlankHtml(body) && to.length) send(false); }} />
         <div style={styles.replyActions}>
           {!showBcc && <button onClick={() => setShowBcc(true)} style={styles.linkBtn}>Bcc</button>}
           {(to.join() !== detail.replyAll.to.join() || cc.join() !== detail.replyAll.cc.join()) && (
@@ -655,8 +657,9 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
           )}
           <span style={{ flex: 1 }} />
           {notice && <span style={{ fontSize: '0.8rem', color: notice.error ? '#b22' : '#555' }}>{notice.text}</span>}
-          <button onClick={() => send(true)} disabled={busy || !body.trim() || !to.length} style={styles.btnSm}>Send &amp; close</button>
-          <button onClick={() => send(false)} disabled={busy || !body.trim() || !to.length} style={styles.btnPrimary}>Send</button>
+          <button onClick={() => send(true)} disabled={busy || isBlankHtml(body) || !to.length} style={styles.btnSm}>Send &amp; close</button>
+          <button onClick={() => send(false)} disabled={busy || isBlankHtml(body) || !to.length} style={styles.btnPrimary}
+            title="Send (Ctrl+Enter)">Send</button>
         </div>
       </div>
 
@@ -676,6 +679,23 @@ function Participants({ m }: { m: Message }) {
     <div style={{ ...styles.msgExtra, marginTop: -2, marginBottom: 6 }}>
       {shown.map(([label, list]) => <div key={label}>{label}: {list.join(', ')}</div>)}
     </div>
+  );
+}
+
+// Formatted (HTML) when the message has it, else plain text; either can switch to the other
+function MessageContent({ m }: { m: Message }) {
+  const [asText, setAsText] = useState(!m.hasHtml);
+  if (!asText) return <MessageHtml messageId={m.id} onShowText={() => setAsText(true)} />;
+  return (
+    <>
+      <div style={styles.msgBody}>{m.text}</div>
+      {m.quotedText && <QuotedText text={m.quotedText} />}
+      {m.hasHtml && (
+        <button onClick={() => setAsText(false)} style={{ ...styles.linkBtn, padding: 0, marginTop: 4, fontSize: '0.75rem' }}>
+          Formatted
+        </button>
+      )}
+    </>
   );
 }
 
@@ -796,7 +816,7 @@ export function Compose({ mailboxes: allBoxes, initialGroupId = null, initialTo 
     try {
       const d = await apiFetch<Detail>('/api/inbox/conversations', {
         method: 'POST',
-        body: JSON.stringify({ to: toFinal, cc, bcc, subject, body, ...(from ? { from } : {}), ...(group ? { groupId: group.id } : {}) }),
+        body: JSON.stringify({ to: toFinal, cc, bcc, subject, html: body, ...(from ? { from } : {}), ...(group ? { groupId: group.id } : {}) }),
       });
       onSent(d.id);
     } catch (err) {
@@ -857,12 +877,11 @@ export function Compose({ mailboxes: allBoxes, initialGroupId = null, initialTo 
         <div style={{ marginLeft: 42 }}><button onClick={() => setShowCopies(true)} style={styles.linkBtn}>Cc / Bcc</button></div>
       )}
       <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" style={styles.input} />
-      <textarea value={body} onChange={(e) => setBody(e.target.value)} placeholder="Message… (signature is added automatically)"
-        style={{ ...styles.replyInput, flex: 1, minHeight: 220 }} />
+      <RichEditor value={body} onChange={setBody} minHeight={240} placeholder="Message… (signature is added automatically)" />
       <div style={styles.replyActions}>
         {error && <span style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</span>}
         <button onClick={onCancel} style={styles.btnSm} disabled={busy}>Cancel</button>
-        <button onClick={send} style={styles.btnPrimary} disabled={busy || !toFinal.length || !subject.trim() || !body.trim()}>
+        <button onClick={send} style={styles.btnPrimary} disabled={busy || !toFinal.length || !subject.trim() || isBlankHtml(body)}>
           {busy ? 'Sending…' : count > 1 ? `Send to ${count}` : 'Send'}
         </button>
       </div>
