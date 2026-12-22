@@ -62,10 +62,10 @@ post-incident review Karl wants to do.
   (AA, knowledgeCommons, HUV, FMW); `main` = staging, `release` = production, PR environments for feature branches.
   Logged in SHARED_FEEDBACK. The two "Admin SPA build output committed" gotchas below are now out of date
   (Railway builds `public/admin/`; it's gitignored on part 3's branch): logged in SHARED_FEEDBACK for Karl to fix
-- **Site draft (PAUSED 2026-12-12):** the concept will change a lot now that conversations move to the
-  knowledge commons. Code and its docs (`docs/wip/site-draft.md`, `docs/wip/site-draft/`, `content/`) stay on
-  branch `feat/site-draft` only; never merge it. Staging no longer needs to serve the draft (Karl: review link
-  can go dark); it will be repointed to the email v2 branch
+- **Site draft (new AA version, ACTIVE again per Karl 2026-12-22):** Karl is developing it on `feat/site-draft`,
+  which Railway staging is connected to. The branch is far behind `main`; keep it, and don't merge or delete it
+  without asking. Code and its docs (`docs/wip/site-draft.md`, `docs/wip/site-draft/`, `content/`) live only on
+  that branch. (The 2026-12-12 pause and "repoint staging to email v2" are superseded)
 - **Knowledge commons concept demo (started 2026-10-20):** from the `incoming/` briefs (now in
   `docs/wip/knowledge-commons/`). The commons is a separate repo (`kjzimmer/knowledgeCommons`, local clone next to
   this one) and Railway project (`knowledgeCommons`, service `livingSystems`). Live Holon (ask mode) + UX with
