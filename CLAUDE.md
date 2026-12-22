@@ -47,21 +47,19 @@ on Railway builds, then an After Action Review. Start from "Resume here" in `doc
 post-incident review Karl wants to do.
 
 **In flight:**
-- **Email v2 (decided 2026-12-12, NEXT):** spec `docs/wip/email-v2.md`. Email + newsletter stay core to AA
-  while conversations move to the knowledge commons. Five parts, one PR each, each on Railway `staging` before
-  prod: default From + conversation titles → inbound routing (Worker passes all mail, mailboxes in DB,
-  Unrouted/Spam) → HTML display + rich compose → attachments in/out → AI spam screening. Branch `feat/email-v2`.
-  Karl wants to discuss the multi-mailbox DB design before part 2 is built. **Part 1 (+ People view of
-  conversations/emails, selection style, phone format) SHIPPED to prod 2026-12-13 (PR #33). Mailbox design agreed
-  2026-12-13; mailboxes-in-DB + part 2a (Unrouted/Spam folders, sender rules, Worker v2 code) built on
-  `feat/email-v2-part2` (with Groups/People compose), awaiting staging test. Worker v2 deploys only AFTER the
-  app is on prod. Part 3 (HTML display + rich compose, TipTap + sanitize-html) built 2026-12-22 on
-  `feat/email-v2-part3` (branched from part 2), with the PR-environment sample seed and `public/admin/` no longer
-  committed. Start from "Resume here" in the wip file**
+- **Email v2 (decided 2026-12-12):** spec `docs/wip/email-v2.md`. Email + newsletter stay core to AA while
+  conversations move to the knowledge commons. Five parts: default From + conversation titles → inbound routing
+  (Worker passes all mail, mailboxes in DB, Unrouted/Spam) → HTML display + rich compose → attachments in/out →
+  AI spam screening. **Part 1 SHIPPED 2026-12-13 (PR #33). Parts 2 + 3 SHIPPED 2026-12-22 (PR #34): mailboxes in
+  the DB (Settings → Mailboxes), Unrouted/Spam folders + sender rules, Worker v2 deployed (all addresses reach the
+  app), sanitized HTML display, TipTap rich compose + HTML signatures, PR-environment sample seed
+  (`scripts/seed-sample.ts`), `public/admin/` no longer committed. Prod-tested by Karl with real mail
+  (`knowledgescout@` → Unrouted → Create mailbox → reply). Next: parts 4 (attachments) and 5 (AI spam); small
+  leftovers in the wip file's "Resume here"**
 - **Git + Railway flow change (Karl, started 2026-12-22):** repos move to a GitHub org "Abundance Architecture"
   (AA, knowledgeCommons, HUV, FMW); `main` = staging, `release` = production, PR environments for feature branches.
   Logged in SHARED_FEEDBACK. The two "Admin SPA build output committed" gotchas below are now out of date
-  (Railway builds `public/admin/`; it's gitignored on part 3's branch): logged in SHARED_FEEDBACK for Karl to fix
+  (Railway builds `public/admin/`; gitignored since PR #34): logged in SHARED_FEEDBACK for Karl to fix
 - **Site draft (new AA version, ACTIVE again per Karl 2026-12-22):** Karl is developing it on `feat/site-draft`,
   which Railway staging is connected to. The branch is far behind `main`; keep it, and don't merge or delete it
   without asking. Code and its docs (`docs/wip/site-draft.md`, `docs/wip/site-draft/`, `content/`) live only on
