@@ -107,11 +107,15 @@ export function prepareInboundHtml(raw: string, opts: { images?: boolean; quoted
     allowedSchemes: ['http', 'https', 'mailto', 'tel'],
     allowedSchemesByTag: { img: ['http', 'https', 'data'] },
     allowProtocolRelative: false,
-    nonTextTags: ['script', 'textarea', 'option', 'noscript', 'title'],
+    // Removed tags whose text goes too: form controls ("Log in" buttons) mean nothing once the form is gone
+    nonTextTags: ['script', 'textarea', 'option', 'noscript', 'title', 'button', 'select', 'label'],
     transformTags: {
       a: (tagName, attribs) => ({ tagName, attribs: { ...attribs, target: '_blank', rel: 'noopener noreferrer' } }),
       img: (tagName, attribs) => {
-        const remote = /^https?:/i.test(attribs.src ?? '');
+        const src = attribs.src?.trim() ?? '';
+        // Relative or junk addresses (and cid: until part 4) can never load: drop the tag, no broken-image icon
+        if (!/^(https?:|data:image\/)/i.test(src)) return { tagName: 'span', attribs: {} };
+        const remote = /^https?:/i.test(src);
         if (remote) remoteImages++;
         if (remote && !opts.images) {
           const { src: _src, ...rest } = attribs;
