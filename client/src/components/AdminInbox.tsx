@@ -387,10 +387,11 @@ function FolderBar({ detail, onMoved }: { detail: Detail; onMoved: (d: Detail) =
     setError(null);
     setDone(null);
     try {
-      const d = await apiFetch<Detail & { alsoMoved?: number; leftInInbox?: number }>(`/api/inbox/conversations/${detail.id}/${path}`, {
+      const d = await apiFetch<Detail & { alsoMoved?: number; leftInInbox?: number; personRemoved?: boolean }>(`/api/inbox/conversations/${detail.id}/${path}`, {
         method: 'POST', body: JSON.stringify(body ?? {}),
       });
       const parts: string[] = [];
+      if (d.personRemoved) parts.push('The sender was removed from People (nothing else linked them; Not spam adds them back)');
       if (d.alsoMoved) parts.push(`${d.alsoMoved} more Unrouted conversation${d.alsoMoved === 1 ? '' : 's'} from the same sender${d.alsoMoved === 1 ? '' : 's'} moved to Spam`);
       if (d.leftInInbox) parts.push(`${d.leftInInbox} Inbox conversation${d.leftInInbox === 1 ? '' : 's'} from them left in place (mark ${d.leftInInbox === 1 ? 'it' : 'each'} as spam yourself if needed)`);
       setDone(parts.length ? `${parts.join('. ')}.` : null);

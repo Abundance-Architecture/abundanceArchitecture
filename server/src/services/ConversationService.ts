@@ -267,6 +267,31 @@ async function ensurePerson(id: string) {
   await prisma.conversation.update({ where: { id }, data: { personId: person.id } });
 }
 
+/**
+ * Mark as spam: the Person that spam created goes again, but only a throwaway one: no other conversations, no
+ * email we sent them, no newsletter or list subscription, no group, no notes or tags, not an admin, no mailbox.
+ * Anyone we've actually dealt with stays. Not spam recreates them (ensurePerson). Returns true if removed.
+ */
+async function dropThrowawayPerson(conversationId: string): Promise<boolean> {
+  const conv = await prisma.conversation.findUnique({ where: { id: conversationId }, select: { personId: true } });
+  if (!conv?.personId) return false;
+  const p = await prisma.person.findUnique({
+    where: { id: conv.personId },
+    select: {
+      isAdmin: true, notes: true, tags: true, newsletter: { select: { id: true } },
+      _count: { select: { conversations: true, outboundEmails: true, listSubscriptions: true, groupMemberships: true, mailboxes: true } },
+    },
+  });
+  if (!p) return false;
+  const c = p._count;
+  const throwaway = !p.isAdmin && !p.notes?.trim() && p.tags.length === 0 && !p.newsletter
+    && c.conversations === 1 && c.outboundEmails === 0 && c.listSubscriptions === 0 && c.groupMemberships === 0 && c.mailboxes === 0;
+  if (!throwaway) return false;
+  await prisma.conversation.update({ where: { id: conversationId }, data: { personId: null } });
+  await prisma.person.delete({ where: { id: conv.personId } });
+  return true;
+}
+
 function manualScreening(verdict: 'legit' | 'spam', reason: string, route: ConversationFolder): Prisma.InputJsonValue {
   return { verdict, reason, layer: 'manual', route, at: new Date().toISOString() };
 }
@@ -324,6 +349,7 @@ export async function markSpam(id: string, wholeDomain: boolean, adminId?: strin
       screening: manualScreening('spam', `Marked as spam${rule ? ` (${rule.pattern} blocked)` : ''}`, routeFor(conv).folder),
     },
   });
+  const personRemoved = await dropThrowawayPerson(id);
 
   // The block also covers mail already waiting in Unrouted. Inbox conversations stay put: they were accepted,
   // and a block shouldn't quietly pull a real conversation out of the Inbox
@@ -338,7 +364,7 @@ export async function markSpam(id: string, wholeDomain: boolean, adminId?: strin
     }),
     prisma.conversation.count({ where: { id: { not: id }, folder: ConversationFolder.INBOX, ...fromMatch } }),
   ]);
-  return { ...(await getConversation(id, false)), alsoMoved: swept.count, leftInInbox };
+  return { ...(await getConversation(id, false)), alsoMoved: swept.count, leftInInbox, personRemoved };
 }
 
 /** Move an Unrouted conversation into the Inbox (under its address's mailbox if there is one now, else the default). */
