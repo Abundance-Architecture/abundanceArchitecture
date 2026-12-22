@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# Admin SPA build output: Railway builds it on deploy (npm run build), so it is not committed
+public/admin/
 .env
 *.log
 .DS_Store

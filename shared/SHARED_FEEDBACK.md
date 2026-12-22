@@ -149,3 +149,32 @@ releases after early January 2027 require Node ≥ 22 (used for Cloudflare R2 st
 **Suggested fix:** Standardize local dev on Node 22 or 24 LTS across sites, then unpin those packages together.
 **Workaround used:** Kept the pins; the AWS SDK still works on Node 20 for now (warning only).
 
+
+## [2026-12-22] SHARED_TECH_STACK.md
+**Site:** abundance-architecture
+**Type:** Suggestion
+**Section:** Version Control Discipline; Infrastructure (Railway)
+**Issue:** Karl is moving the FoA repos (AA, knowledgeCommons, HUV, FMW, and future projects) to a GitHub
+organization "Abundance Architecture" and changing the branch flow: `main` deploys to Railway staging, a `release`
+branch deploys to production, and feature branches are PR'd into `main`. Each PR gets an automatic Railway PR
+environment, deleted on merge or close. Production ships through a `main` → `release` PR; hotfixes branch off
+`release` and are merged back into `main`. The doc still says "one repo per site" under a personal account and
+"never push directly to `main`" with `main` = production.
+**Suggested fix:** Document the org, the main/release/feature flow, and the PR environment rules: base PR
+environments on staging (never production) so they inherit non-prod secrets, `EMAIL_MODE=redirect` and
+Turnstile test keys; their database starts empty, so each site needs a non-production seed (admin user + sample
+data); they get a public `*.up.railway.app` address, so they must hold no real personal data.
+**Workaround used:** AA is adopting it as Karl sets it up (2026-12-22).
+
+## [2026-12-22] SHARED_TECH_STACK.md (and AA CLAUDE.md Critical Gotchas)
+**Site:** abundance-architecture
+**Type:** Error
+**Section:** Admin SPA build (Vite `outDir: '../public/admin'`); AA CLAUDE.md "Admin SPA build output committed" (listed twice)
+**Issue:** Railway already runs `npm run build`, which builds the admin SPA before the server, so the committed
+`public/admin/` output was always overwritten on deploy and never served. Committing it only causes merge
+conflicts, which get frequent with the main/release/feature flow.
+**Suggested fix:** Gitignore `public/admin/` on every site whose Railway build command builds the client. Replace
+both CLAUDE.md gotchas with: "`public/admin/` is build output, gitignored; Railway builds it on deploy. Run
+`npm run build` locally only to test the built SPA."
+**Workaround used:** AA stopped tracking `public/admin/` on `feat/email-v2-part3` (2026-12-22); the first staging
+deploy confirms it.
