@@ -57,7 +57,8 @@ porting guide current.*
    ☐ Check whether Resend reports per-recipient delivery
 4. Optional: rename the staging host `draft.` → `staging.abundancearchitecture.world`
 
-**Copying prod → staging DB (worked 2026-12-12):** use the Bash tool (PowerShell redirection re-encodes files),
+**Copying prod → staging DB:** now scripted: `bash scripts/refresh-staging-db.sh` (SOP in
+`docs/wip/environments-and-deploys.md`). The manual recipe it automates (worked 2026-12-12): use the Bash tool (PowerShell redirection re-encodes files),
 `railway ssh -p 319798ac-73b1-49c4-ac01-5616ef705d98 -e <env> -s Postgres -- '<command>'`. Pass the remote command
 as ONE quoted string: Railway joins the args and the remote shell re-parses them, so `sh -c '…'` loses its
 arguments. Output is byte-clean (no CRs) and stdin is forwarded. Steps: `pg_dump -U $PGUSER -d $PGDATABASE
