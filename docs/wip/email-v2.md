@@ -1,17 +1,31 @@
 # Email v2
 
-*Started 2026-12-12 with Karl. Status: **part 1 live; part 2 built (awaiting test); part 3 built (2026-12-22).** Each part is one PR on a branch off `main`,
-tested on Railway `staging` (repointed from the paused site draft) before prod. Reference implementation for
-HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guide current.*
+*Started 2026-12-12 with Karl. Status: **parts 1, 2 and 3 live in production (2 + 3 shipped 2026-12-22, PR #34);
+parts 4 (attachments) and 5 (AI spam screening) not started.** Each part is one PR, tested on Railway `staging`
+before prod. Reference implementation for HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the
+porting guide current.*
 
-## Resume here (updated 2026-12-22)
+## Resume here (updated 2026-12-22, evening)
 
-**2026-12-22:** Karl is moving the repos to a GitHub org ("Abundance Architecture": AA, knowledgeCommons, HUV, FMW)
-and switching Railway to `main` = staging, `release` = production, with PR environments for feature branches
-(PR into `main`). Part 2 will be the first PR through that flow: its PR environment is where the 2a fixture test
-below happens. **Part 3 is built on `feat/email-v2-part3`** (see Part 3 below); its PR follows part 2's.
-PR environments need, on staging (inherited): `SEED_SAMPLE_DATA=true`, `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`,
-`EMAIL_MODE=redirect`, Turnstile test keys. `public/admin/` is no longer committed (Railway builds it).
+**Parts 2 + 3 SHIPPED to production 2026-12-22 (PR #34)**, tested together on staging first (staging pointed at
+`feat/email-v2-part3`, 11 signed fixtures + Karl's click-through), then on prod:
+- Prod deploy: migrations `…_mailboxes` and `…_conversation_folders` applied; `hello@` (Shared, default) and
+  `karl@` (Personal, Karl) seeded with their signatures; Railway built `public/admin/` (no longer committed)
+- **Worker v2 deployed** (version `250823b9`): every address on the domain is posted to the app
+- Real-mail test (Karl, Gmail → `knowledgescout@`): landed in Unrouted, raw backup forward OK (no alert);
+  Create mailbox, an HTML signature with a link, and a reply from the new mailbox all worked
+- Added during the test: shown HTML drops unloadable images and leftover form-button text; Mark as spam removes
+  the throwaway Person that spam created (kept if anything else links them; Not spam recreates them)
+
+**Next, in order:**
+1. ☐ Karl: Settings → Inbox → Default From = `karl@` on prod (left over from part 1)
+2. ☐ Karl: switch staging back to `feat/site-draft` (staging's DB now has part 2's tables; the draft ignores them)
+3. ☐ Delete `feat/email-v2-part2` (merged via #34) and, once staging has switched back, `feat/email-v2-part3`
+4. Then: staging + new git flow (GitHub org "Abundance Architecture"; `main` = staging, `release` = prod, PR
+   environments; where the draft deploys). PR environments need on staging (inherited): `SEED_SAMPLE_DATA=true`,
+   `SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD`, `EMAIL_MODE=redirect`, Turnstile test keys
+5. Then part 4 (attachments + inline images), part 5 (AI spam screening). Still open from part 2: does Resend
+   report delivery per recipient on shared sends?
 
 *Earlier (2026-12-13):*
 
