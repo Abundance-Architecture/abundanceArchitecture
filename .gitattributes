@@ -1,0 +1,3 @@
+# Shell scripts must keep LF line endings: bash fails on CRLF ("$'\r': command not found") when
+# core.autocrlf=true converts them on a Windows checkout.
+*.sh text eol=lf
