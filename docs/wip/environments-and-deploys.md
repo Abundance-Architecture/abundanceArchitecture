@@ -87,8 +87,11 @@ so staging includes the fix.
 
 - ☑ `release` created; production deploys `release`, staging deploys `main` (verified)
 - ☑ Seed variables on staging; staging's data refreshed from production with the script
-- ☐ PR Environments switched on, base = staging, Railway domains generated
+- ☑ Repo moved to the GitHub org: `Abundance-Architecture/abundanceArchitecture` (2026-12-23). Railway's GitHub
+  app installed on the org (all repos); branch lists needed Railway's GitHub authorization granted for the org,
+  then the branch connections refreshed. Local remote updated. ☐ CLAUDE.md's GitHub line (read-only section): Karl
+- ☑ PR Environments on (base = staging; bot and focused PR environments off). First one: PR #36 →
+  `abundanceArchitecture-pr-36`, forked from staging, seeded; Karl logged in with the seed admin
 - ☐ Draft PR from `feat/site-draft` (needs `SITE_MODE=draft` + `REVIEW_LINK_SECRET` on its environment)
 - ☐ Branch protection on `release` (changes only through PRs)
-- ☐ Move the repo to the GitHub org "Abundance Architecture"; re-link Railway; update remotes and docs
 - ☐ Shared docs updated (SHARED_FEEDBACK 2026-12-22); CLAUDE.md "Admin SPA build output committed" gotchas
