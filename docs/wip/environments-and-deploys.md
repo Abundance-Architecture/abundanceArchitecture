@@ -14,6 +14,18 @@ the reference. Proposed for `shared/` once it settles (logged in SHARED_FEEDBACK
 
 - PR environments are created from **staging** (the base environment): its services and variables are copied;
   database contents, custom domains and code are not. They're deleted when the PR is merged or closed
+- **A PR environment gets a `*.up.railway.app` domain automatically only if staging's service has one.**
+  Staging has only the custom `draft.` domain (its railway.app domain was removed 2026-12-13), so for now each PR
+  environment needs Settings → Networking → Generate Domain by hand. Fix once: staging service → Settings →
+  Networking → Generate Domain (☐ Karl). PR domains look like
+  `abundancearchitecture-abundancearchitecture-pr-<n>.up.railway.app`
+- **Several PRs open at once:** each has its own environment, database (fresh sample seed), files and settings;
+  none receives real mail. Merging one doesn't update the others: merge `main` into a branch to pick up what
+  landed. Migrations run in merge order, so a branch whose migration is older than one already on `main` still
+  applies fine (Prisma applies the missing ones). Each environment costs money while it runs; the never-merged
+  site-draft PR (#37) runs all the time
+- A push to a PR's branch redeploys its environment and **wipes files stored on its local disk** (attachments);
+  re-post test fixtures afterwards
 - Staging was created once by forking production. **Never re-fork it**: a fork copies production's variables
   (production secrets, `EMAIL_MODE=live`) over staging's. Refresh its *data* instead (below)
 
@@ -92,6 +104,7 @@ so staging includes the fix.
   then the branch connections refreshed. Local remote updated. ☐ CLAUDE.md's GitHub line (read-only section): Karl
 - ☑ PR Environments on (base = staging; bot and focused PR environments off). First one: PR #36 →
   `abundanceArchitecture-pr-36`, forked from staging, seeded; Karl logged in with the seed admin
-- ☐ Draft PR from `feat/site-draft` (needs `SITE_MODE=draft` + `REVIEW_LINK_SECRET` on its environment)
+- ☑ Draft PR from `feat/site-draft`: PR #37 (never merge it)
+- ☐ Generate Domain on staging's service, so PR environments get public URLs automatically (Karl)
 - ☐ Branch protection on `release` (changes only through PRs)
 - ☐ Shared docs updated (SHARED_FEEDBACK 2026-12-22); CLAUDE.md "Admin SPA build output committed" gotchas
