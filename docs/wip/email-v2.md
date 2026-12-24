@@ -11,6 +11,10 @@ implementation for HU / FMW / myGalleryWorks: keep site identity in `brand.ts` a
 site + admin 200). No Worker change. `ANTHROPIC_API_KEY` is set on production, staging and PR environments
 (each its own key). Karl set **Settings → Spam filter → Log only** on production on 2026-12-24.
 
+**Email v2 is finished (2026-12-24):** every "Done when" item is met, the porting guide and SHARED_FEEDBACK are
+updated, the merged branches are deleted. Ready for Karl to archive this file once the filter is switched On.
+Karl's notes for later (below) are kept and **not scheduled**: don't start them without Karl.
+
 **Next, in order:**
 1. ☐ A week of log only (until about 2026-12-31): Karl watches the amber flags and filter notes on real new
    threads; marks mistakes with Not spam / Mark as spam (each one is stored in `spam_label`)
@@ -79,7 +83,19 @@ and embedded pictures were never sent to the app and won't be fetched (the backu
   (1) rule checks with part 5: content vs extension mismatch, macro Office files (`.docm`/`.xlsm`), encrypted
   archives, executables → held like Spam until released; (2) ClamAV as its own Railway service (~1–1.5 GB RAM,
   ~$10–20/mo), scan on arrival, block infected; (3) paid scan API, or VirusTotal hash lookup only (never upload
-  private mail there: uploads are shared with its subscribers). Claude's recommendation: (1) in part 5, (2) after
+  private mail there: uploads are shared with its subscribers). Claude's recommendation: (1) in part 5 (built),
+  (2) later if needed
+
+**Karl's other notes for later (2026-12-24), potential future updates, NOT scheduled:**
+- **Review what gets sent to Karl's Gmail:** today Gmail gets the Worker's raw backup copy of every inbound
+  message (`FORWARD_TO`), the `[AA …]` notices (Email, Inquiry, Subscriber, Unsubscribe, Unrouted digest, Alert,
+  Deliverability), and on staging/PR environments every redirected send. Go through which are still wanted now
+  that the admin Inbox holds everything (e.g. turn notices into settings, keep only alerts + digest)
+- **Reading and answering AA email from a phone or tablet:** options to compare: (1) make the admin panel work
+  well on small screens (and installable as a home-screen web app, with push notifications); (2) IMAP/SMTP access
+  for a normal mail app (needs a mail server or a hosted mailbox, which the current Worker + Resend setup doesn't
+  have); (3) keep using Gmail for reading and reply from it as `karl@` (Gmail "Send mail as" through Resend SMTP),
+  which bypasses the admin Inbox's thread. Claude's first lean: (1), since the Inbox stays the one record
 
 *Earlier (2026-12-22, evening):*
 
@@ -578,19 +594,22 @@ attempt), then a real end-to-end test on prod.
 
 ## Done when
 
-- Mail to any address on the domain shows up somewhere in the admin panel (Inbox, Unrouted or Spam) and as a
-  raw copy in Gmail
-- `knowledgescout@` can be created as a mailbox in Settings with no deploy, and sends + receives
-- A broken raw forward produces an `[AA Alert]` within an hour
-- Known senders never hit the classifier; a spam/phishing fixture set lands in Spam; legit fixtures in Inbox;
-  every placement shows its reason; Not spam / Mark as spam work and stick
-- Porting guide + `.env.example` updated; ARCHITECTURE.md drift logged in SHARED_FEEDBACK
+*Checked 2026-12-24: all met.*
 
-## Open questions (Karl)
+- ☑ Mail to any address on the domain shows up somewhere in the admin panel (Inbox, Unrouted or Spam) and as a
+  raw copy in Gmail (Karl's real-mail tests, 2026-12-22 and 12-24)
+- ☑ `knowledgescout@` can be created as a mailbox in Settings with no deploy, and sends + receives (2026-12-22)
+- ☑ A broken raw forward produces an `[AA Alert]` within an hour: a signed test alert to production on
+  2026-12-24 was logged and the `[AA Alert]` email sent (the Worker side was tested locally)
+- ☑ Known senders never hit the classifier; a spam/phishing fixture set lands in Spam; legit fixtures in Inbox;
+  every placement shows its reason; Not spam / Mark as spam work and stick (PR-41, 2026-12-24)
+- ☑ Porting guide ("Email v2" section) + `.env.example` updated; ARCHITECTURE.md (and SHARED_ADMIN_MODULES.md)
+  drift logged in SHARED_FEEDBACK 2026-12-24
 
-1. **Classifier model:** Opus 5.5 at low effort (default, best judgment, ~$0.01/message) or Haiku 5.5 (~40×
-   cheaper, likely good enough for spam)? It's a setting either way
-2. **Privacy:** Layer C sends first-contact email content to the Anthropic API. Fine for AA? Worth a line in
-   the privacy policy when the site ships
-3. Unrouted digest: daily, or instant like the Inbox?
-4. Blocklist by address only, or offer "block whole domain"?
+## Open questions (Karl): all answered
+
+1. ~~Classifier model~~: Opus 5.5 by default, Haiku 5.5 offered in Settings → Spam filter (Karl, 2026-12-24)
+2. ~~Privacy~~: sending first-contact mail to the Anthropic API is fine; ☐ add a privacy-policy line when the site
+   launches (Karl, 2026-12-24)
+3. ~~Unrouted digest~~: built as a daily `[AA Unrouted]` digest (only when there's something new)
+4. ~~Blocklist~~: built with both: Mark as spam offers the address or the whole domain
