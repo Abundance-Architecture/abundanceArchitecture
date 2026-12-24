@@ -83,7 +83,19 @@ and embedded pictures were never sent to the app and won't be fetched (the backu
   (1) rule checks with part 5: content vs extension mismatch, macro Office files (`.docm`/`.xlsm`), encrypted
   archives, executables → held like Spam until released; (2) ClamAV as its own Railway service (~1–1.5 GB RAM,
   ~$10–20/mo), scan on arrival, block infected; (3) paid scan API, or VirusTotal hash lookup only (never upload
-  private mail there: uploads are shared with its subscribers). Claude's recommendation: (1) in part 5, (2) after
+  private mail there: uploads are shared with its subscribers). Claude's recommendation: (1) in part 5 (built),
+  (2) later if needed
+
+**Karl's other notes for later (2026-12-24), potential future updates, NOT scheduled:**
+- **Review what gets sent to Karl's Gmail:** today Gmail gets the Worker's raw backup copy of every inbound
+  message (`FORWARD_TO`), the `[AA …]` notices (Email, Inquiry, Subscriber, Unsubscribe, Unrouted digest, Alert,
+  Deliverability), and on staging/PR environments every redirected send. Go through which are still wanted now
+  that the admin Inbox holds everything (e.g. turn notices into settings, keep only alerts + digest)
+- **Reading and answering AA email from a phone or tablet:** options to compare: (1) make the admin panel work
+  well on small screens (and installable as a home-screen web app, with push notifications); (2) IMAP/SMTP access
+  for a normal mail app (needs a mail server or a hosted mailbox, which the current Worker + Resend setup doesn't
+  have); (3) keep using Gmail for reading and reply from it as `karl@` (Gmail "Send mail as" through Resend SMTP),
+  which bypasses the admin Inbox's thread. Claude's first lean: (1), since the Inbox stays the one record
 
 *Earlier (2026-12-22, evening):*
 

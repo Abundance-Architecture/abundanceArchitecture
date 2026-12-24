@@ -40,7 +40,8 @@ the reference. Proposed for `shared/` once it settles (logged in SHARED_FEEDBACK
    production. Test there
 4. PR `main` → `release` (Karl approves) → production deploys. Check it (deploy log: migrations applied, server
    listening; site and admin load)
-5. Delete the merged branch (or let GitHub do it: Settings → General → "Automatically delete head branches")
+5. The merged branch is deleted by GitHub ("Automatically delete head branches" turned on for AA 2026-12-24;
+   per repo: Settings → General → Pull Requests). Delete the local copy with `git branch -d <branch>`
 
 ## When something is wrong on staging
 
