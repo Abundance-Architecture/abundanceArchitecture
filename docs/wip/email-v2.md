@@ -36,6 +36,10 @@ text (fixed: the list followed "has HTML", not the view shown). Everything else 
   download only). Same Spam rule
 - **Thumbnails:** show a thumbnail card per attachment instead of a text button (image thumbnails; PDF first page;
   an icon + type for others). Probably server-made thumbnails for images/PDFs, cached in storage
+- **Embedded pictures when composing (future change, Karl 2026-12-24):** paste / drag / 🖼 button puts a picture in
+  the Reply/Compose editor where it should appear; it uploads at once (images only: JPG/PNG/GIF/WebP, counts
+  toward 25 MB) and is sent as an inline attachment (Resend `contentId`, `<img src="cid:…">`), so Gmail/Outlook
+  show it in the body. The sent message's view shows it the same way as received mail. ~half a day; own PR
 - **Virus/malware scanning of attachments (future):** the AI filter judges context only, not file bytes. Options:
   (1) rule checks with part 5: content vs extension mismatch, macro Office files (`.docm`/`.xlsm`), encrypted
   archives, executables → held like Spam until released; (2) ClamAV as its own Railway service (~1–1.5 GB RAM,
