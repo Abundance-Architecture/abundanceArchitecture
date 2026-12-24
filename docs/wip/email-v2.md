@@ -1,11 +1,16 @@
 # Email v2
 
 *Started 2026-12-12 with Karl. Status: **parts 1, 2 and 3 live in production (2 + 3 shipped 2026-12-22, PR #34);
-parts 4 (attachments) and 5 (AI spam screening) not started.** Each part is one PR, tested on Railway `staging`
+part 4 (attachments) built 2026-12-23, in test; part 5 (AI spam screening) not started.** Each part is one PR, tested on Railway `staging`
 before prod. Reference implementation for HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the
 porting guide current.*
 
-## Resume here (updated 2026-12-22, evening)
+## Resume here (updated 2026-12-23)
+
+**Part 4 (attachments + inline images) built on `feat/email-v2-part4`**, local checks pass (see Part 4). Next: PR
+into `main` → test on its PR environment → staging → production → deploy Worker v3 → real-mail test. Then part 5.
+
+*Earlier (2026-12-22, evening):*
 
 **Parts 2 + 3 SHIPPED to production 2026-12-22 (PR #34)**, tested together on staging first (staging pointed at
 `feat/email-v2-part3`, 11 signed fixtures + Karl's click-through), then on prod:
@@ -164,6 +169,48 @@ Spec as agreed (2026-12-12):
 - Outbound HTML wraps in the existing email template (`lib/email/templates.ts`) so it renders in clients
 
 ## Part 4: Attachments
+
+**Built 2026-12-23 on `feat/email-v2-part4`.** Local checks on an isolated test DB (`aa_parttest`, dropped after):
+31 end-to-end checks over HTTP (signed file posts incl. duplicate/tampered/bad signature, cid image embedded in the
+HTML view, downloads + headers + Spam block, uploads incl. blocked type and UTF-8 names, reply/compose with files,
+reuse/removal rules, failed compose leaves no thread) + purge checks (old Unrouted/Spam purge deletes stored
+files; unsent uploads older than a day removed). All pass. Typecheck + build pass for server, client and Worker.
+
+**Decisions (Karl, 2026-12-23), deviations from the spec below:**
+- The **Worker posts each file's bytes to the app**, which stores it (`lib/storage.ts`: R2 on prod, local disk
+  elsewhere). The Worker has no R2 binding; one storage path for inbound, outbound and shared docs
+- **No downloads while a message is in Spam** (403 with "Click Not spam first"); files are still stored
+- **Staging and PR environments use local disk** (no R2 vars). Railway's disk is not persistent: files there vanish
+  on redeploy, so a download can 404 after one. Fine for testing; give staging its own R2 bucket if that changes
+
+**As built:**
+- `attachment` table (migration `…_message_attachments`): message (null = an upload not yet sent), filename,
+  content type, size, contentId, inline, storageKey (`email/<in|out>/<yyyy-mm>/<random>/<name>`). The old
+  `message.attachments` JSON stays as "what the email listed"; the admin shows it (with "see the original") only
+  when a message has no stored files
+- Worker v3: metadata now lists every file (embedded pictures too, with `contentId`, `inline`). After the main POST
+  answers with `messageId` (v3 apps only), it POSTs each file to `APP_INBOUND_URL/attachment`: raw bytes, details
+  in `x-aa-attachment` (base64url JSON), HMAC over `${ts}.${details}.` + bytes. Max 40 files (subrequest limit),
+  25 MB each. A failed file is logged in the Worker; the backup forward has it
+- `POST /api/inbound-email/attachment` (`routes/inbound.ts`): verifies, then `AttachmentService.storeInbound`
+  (repeat posts recognised)
+- Admin: `GET /api/inbox/attachments/:id/download` (R2: `{ url }`, a 5-minute presigned link with
+  `Content-Disposition: attachment`; local: streamed as `application/octet-stream` + nosniff + attachment).
+  `POST /api/inbox/uploads` (multipart `files`, 20 files, 25 MB in all, Resend's blocked types refused),
+  `DELETE /api/inbox/uploads/:id` (unsent only). Reply/compose take `attachmentIds`; files go to Resend as
+  attachments and are linked to the outbound message after the send
+- HTML view: `cid:` pictures become `data:` URIs from the message's own files (≤ 5 MB each), shown without "Load
+  images" (no tracking possible); unknown cids are dropped as before
+- Admin UI (`client/src/components/Attachments.tsx`): file buttons under each message (download); embedded
+  pictures aren't listed again unless the message has no HTML; "📎 Attach" with chips (✕ removes) in Reply and
+  Compose; Cancel in Compose discards its uploads
+- Daily job: purge deletes stored files before the conversations; unsent uploads older than 24 h removed
+
+**Order to ship:** PR into `main` (PR environment: Claude posts signed fixtures with files, Karl clicks through) →
+staging → `main` → `release` (production) → THEN deploy Worker v3 (`cd worker && npx wrangler deploy`) → real-mail
+test from Gmail: a message with a PDF and a pasted picture; reply with an attachment.
+
+Spec as agreed (2026-12-12):
 
 - **Inbound:** the Worker writes each attachment to R2 (`aa-files`, prefix `inbound/<yyyy-mm>/<id>/<filename>`,
   Worker R2 binding) and sends keys + metadata in the payload. Size cap per message (Email Routing's own limit

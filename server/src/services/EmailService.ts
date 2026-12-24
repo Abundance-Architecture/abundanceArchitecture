@@ -32,6 +32,8 @@ export interface SendInput extends RenderedEmail {
   headers?: Record<string, string>;
   newsletterIssueId?: string;
   conversationId?: string;
+  /** Files to attach (single sends only; Resend batch sends can't carry attachments) */
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
 
 export async function isSuppressed(email: string): Promise<boolean> {
@@ -108,9 +110,11 @@ export async function send(input: SendInput): Promise<OutboundEmail> {
   const row = await prisma.outboundEmail.create({ data: { ...base, status: EmailStatus.QUEUED } });
   const mode = emailMode();
   const extra = [ccList.length && `cc ${ccList.join(', ')}`, bccList.length && `bcc ${bccList.join(', ')}`].filter(Boolean).join('; ');
+  const files = input.attachments?.length ? input.attachments : undefined;
 
   if (mode === 'log') {
-    console.log(`[email] (log mode) ${input.kind} → ${toList.join(', ')}${extra ? ` (${extra})` : ''} — "${input.subject}"\n${input.text}\n`);
+    const fileNote = files ? `\n[attached: ${files.map((f) => `${f.filename} (${f.content.length} bytes)`).join(', ')}]` : '';
+    console.log(`[email] (log mode) ${input.kind} → ${toList.join(', ')}${extra ? ` (${extra})` : ''} — "${input.subject}"\n${input.text}${fileNote}\n`);
     return prisma.outboundEmail.update({
       where: { id: row.id },
       data: { status: EmailStatus.SENT, sentAt: new Date() },
@@ -146,6 +150,7 @@ export async function send(input: SendInput): Promise<OutboundEmail> {
         text: input.text,
         replyTo: input.replyTo,
         headers: input.headers,
+        attachments: files?.map((f) => ({ filename: f.filename, content: f.content, contentType: f.contentType })),
         tags: [{ name: 'kind', value: input.kind }],
       },
       { idempotencyKey: `outbound-${row.id}` },

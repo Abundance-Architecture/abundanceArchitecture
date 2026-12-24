@@ -41,7 +41,8 @@ export interface InboundPayload {
   autoSubmitted: string | null;
   precedence: string | null;
   autoReply: string | null;
-  attachments: { filename: string | null; contentType: string; size: number }[];
+  // Metadata of every file; Worker v3 then uploads the bytes one by one (inline = an image the HTML shows via cid:)
+  attachments: { filename: string | null; contentType: string; size: number; contentId?: string | null; inline?: boolean }[];
   // Worker v2 (2026-12): screening signals
   authResults?: string[];        // Authentication-Results / ARC-Authentication-Results headers
   listUnsubscribe?: string | null; // List-Unsubscribe header (bulk mail)
@@ -49,7 +50,7 @@ export interface InboundPayload {
 }
 
 export type InboundResult =
-  | { result: 'created' | 'appended'; conversationId: string; folder: ConversationFolder }
+  | { result: 'created' | 'appended'; conversationId: string; messageId: string; folder: ConversationFolder }
   | { result: 'duplicate' | 'ignored'; reason: string };
 
 /** Stored on Conversation.screening: why a conversation landed in its folder. */
@@ -217,7 +218,8 @@ export async function handleInbound(p: InboundPayload): Promise<InboundResult> {
     await prisma.conversation.updateMany({ where: { id: conversationId, personId: null }, data: { personId: person.id } });
   }
 
-  await prisma.message.create({
+  const stored = await prisma.message.create({
+    select: { id: true },
     data: {
       conversationId,
       direction: MessageDirection.INBOUND,
@@ -265,5 +267,6 @@ export async function handleInbound(p: InboundPayload): Promise<InboundResult> {
   }
 
   console.log(`[inbound] ${created ? 'new' : 'appended'} ${channel.toLowerCase()} in ${folder.toLowerCase()} from ${EmailService.maskEmail(fromEmail)}${automated ? ' (auto)' : ''}`);
-  return { result: created ? 'created' : 'appended', conversationId, folder };
+  // messageId: the Worker uploads this message's files against it (POST /api/inbound-email/attachment, part 4)
+  return { result: created ? 'created' : 'appended', conversationId, messageId: stored.id, folder };
 }
