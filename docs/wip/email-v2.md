@@ -26,6 +26,17 @@ deployed commit `c4518d5` and Karl is logged in. Claude posted 2 signed fixtures
    from Gmail: a PDF + a pasted picture to `karl@`; reply with an attachment
 5. Then part 5 (AI spam screening)
 
+**Karl's PR-env test (2026-12-24):** item 1 passed except the embedded picture didn't appear as a file in Plain
+text (fixed: the list followed "has HTML", not the view shown). Everything else checked out.
+
+**Karl's attachment UX notes (2026-12-24), to do later, NOT now:**
+- **Preview instead of download:** open an attachment in a preview modal, as Gmail does (images, PDFs, text),
+  with Download as a button there. Security to work out: preview must not render untrusted HTML/SVG on the
+  admin origin (images as `<img>` from a blob, PDFs via pdf.js like shared docs' viewer, text as text; others
+  download only). Same Spam rule
+- **Thumbnails:** show a thumbnail card per attachment instead of a text button (image thumbnails; PDF first page;
+  an icon + type for others). Probably server-made thumbnails for images/PDFs, cached in storage
+
 *Earlier (2026-12-22, evening):*
 
 **Parts 2 + 3 SHIPPED to production 2026-12-22 (PR #34)**, tested together on staging first (staging pointed at
