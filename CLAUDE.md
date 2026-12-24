@@ -58,6 +58,8 @@ post-incident review Karl wants to do.
   2026-12-24 (PRs #38 + #39, Worker v3 `102945d9`), real-mail tested by Karl. Part 5 (spam filter: rules, trusted
   senders, an Opus 5.5 check behind a provider-neutral interface, `ANTHROPIC_API_KEY` per environment) SHIPPED
   2026-12-24 (PR #41, release #42), set to Log only on prod; a week of review (to ~2026-12-31), then On.
+  Email v2 FINISHED 2026-12-24 (all "Done when" met; porting guide has an "Email v2" section; ARCHITECTURE.md +
+  SHARED_ADMIN_MODULES.md drift logged in SHARED_FEEDBACK). Karl's later attachment notes stay unscheduled.
   Start from the wip file's "Resume here"; later attachment ideas are listed there**
 - **Git + Railway flow change (Karl, started 2026-12-22):** repos move to a GitHub org "Abundance Architecture"
   (AA, knowledgeCommons, HUV, FMW); `main` = staging, `release` = production, PR environments for feature branches.

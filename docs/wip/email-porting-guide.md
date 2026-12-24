@@ -1,6 +1,7 @@
 # Email + Newsletter — Porting Guide
 *How to bring AA's email and newsletter modules to another site (HealthUnveiled, FreeMarketWatch,
-myGalleryWorks, future sites). AA is the reference implementation. Kept current as PR B / PR C ship.*
+myGalleryWorks, future sites). AA is the reference implementation. Kept current as changes ship; last updated
+2026-12-24 (email v2, at the end).*
 *Started: 2026-09-25. Feature spec: `docs/wip/email-newsletter.md`.*
 
 ---
@@ -156,7 +157,7 @@ must stay pointed at the Worker (B2) for replies to thread.
 
 | Path | Notes |
 |------|-------|
-| `worker/` | Cloudflare Email Worker (own package; **not** built by Railway). Site values live in `wrangler.toml [vars]`: `APP_INBOUND_URL`, `FORWARD_TO`, `DOMAIN`, `APP_LOCAL_PARTS`. `wrangler` is pinned to **4.86.0**, the last release that supports Node 20 |
+| `worker/` | Cloudflare Email Worker (own package; **not** built by Railway). Site values live in `wrangler.toml [vars]`: `APP_INBOUND_URL`, `FORWARD_TO`, `DOMAIN` (`APP_LOCAL_PARTS` was removed in email v2: mailboxes are in the DB). `wrangler` is pinned to **4.86.0**, the last release that supports Node 20 |
 | `server/src/routes/inbound.ts` | `POST /api/inbound-email`, HMAC-SHA256 over `${timestamp}.${body}`, ±5 min |
 | `server/src/services/InboundService.ts` | Threading (reply+c → In-Reply-To/References → subject match → new), newsletter replies, auto-reply handling |
 
@@ -168,3 +169,50 @@ must stay pointed at the Worker (B2) for replies to thread.
    also point at the Worker, or it bypasses it
 5. Test: email `hello@` from an outside account → conversation in admin, `[CODE Email]` notice, raw copy at `FORWARD_TO`.
    Debug with `npx wrangler tail`
+
+## Email v2 (2026-12-13 → 12-24, PRs #33, #34, #38, #39, #41)
+
+Spec and decisions: `docs/wip/email-v2.md`. Port it as one step after B1/B2: the five parts depend on each other.
+Order on a new site: app first (migrations + settings), **then** the Worker, then a real-mail test.
+
+| Path | Notes |
+|------|-------|
+| `server/src/lib/email/mailboxes.ts`, `services/MailboxService.ts`, `routes/mailboxes.ts`, `client/.../AdminMailboxes.tsx` | Mailboxes in the DB (SHARED / PERSONAL / AUTOMATED), cached; Settings → Mailboxes; "Create mailbox" from an Unrouted address. Seed the site's first mailboxes in the `…_mailboxes` migration (adapt the addresses) |
+| `services/InboundService.ts` | Routing to a mailbox over envelope + To + Cc; no match → **Unrouted**; folders INBOX / UNROUTED / SPAM; Person created only for Inbox mail |
+| `services/SenderRuleService.ts` | Allow / block by address or `@domain` (Not spam / Mark as spam write these) |
+| `jobs/inboundMaintenance.ts` | Daily `[CODE Unrouted]` digest; purge of Unrouted/Spam untouched 30 days (deletes their files); stale unsent uploads |
+| `routes/inbound.ts` | Also `POST /api/inbound-email/alert` (Worker's raw-forward failure → `[CODE Alert]`, at most hourly) and `POST /api/inbound-email/attachment` (raw bytes, `express.raw` 26 MB, signed over `${ts}.${x-aa-attachment}.` + bytes) |
+| `lib/email/html.ts`, `client/.../MessageHtml.tsx`, `EmailView.tsx` | Inbound HTML sanitized server-side (`sanitize-html ~2.17.0`), shown in a sandboxed frame, remote images behind "Load images", `cid:` pictures inlined |
+| `client/.../RichEditor.tsx` | TipTap 3 rich compose + HTML signatures (`@tiptap/react`, `starter-kit`, `extensions`, `pm`) |
+| `lib/email/attachments.ts`, `services/AttachmentService.ts`, `client/.../Attachments.tsx` | Attachments in and out: limits (25 MB in per file; 25 MB / 20 files out; 5 MB inline), blocked extensions, no downloads while in Spam. Stored via `lib/storage.ts` (R2 on prod, local disk elsewhere). Upload with `multer` |
+| `lib/email/screening.ts`, `services/SpamScreenService.ts`, `lib/ai/` | Spam filter for new threads from strangers: DMARC fail + risky files (by name and by content) → Spam; known senders trusted; otherwise an AI check. `lib/ai/emailClassifier.ts` is the provider-neutral interface, `anthropicClassifier.ts` the one implementation (`@anthropic-ai/sdk`). Settings → Spam filter: off / log only / on, model, threshold. Corrections are stored in `spam_label` |
+| `server/src/scripts/seed-sample.ts` | Fake sample data for PR environments only (`SEED_SAMPLE_DATA=true`, never production) |
+| `scripts/post-part4-fixtures.mjs`, `post-part5-fixtures.mjs` | Signed test emails for PR environments (no real mail reaches them). Read the secret from `railway variables --json` on stdin |
+| Migrations | `…_conversation_title_drop_contact_message`, `…_outbound_email_content`, `…_mailboxes`, `…_conversation_folders`, `…_message_attachments`, `…_spam_labels` |
+
+**Worker v3:** posts every address on `DOMAIN` (no local-part list), adds `authResults`, `listUnsubscribe`,
+`linkDomains`, then one signed POST per file after the message (max 40 files, 25 MB each). Keeps the raw
+backup forward and reports a failure to `/alert`.
+
+**Env vars added:** `ANTHROPIC_API_KEY` (one key per site **and** per environment, from the Claude Console; without
+it the AI check is skipped and mail is let through), R2 (`R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`,
+`R2_SECRET_ACCESS_KEY`, `R2_BUCKET`; production only: without them, as on AA's staging and PR environments, files
+go to local disk), `SEED_SAMPLE_DATA`,
+`SEED_ADMIN_EMAIL`, `SEED_ADMIN_PASSWORD` (non-production only). See `.env.example`.
+
+**Settings to set after the first deploy:** Inbox → Default From; each mailbox's signature; Spam filter →
+**Log only** for a week, review, then On.
+
+**Production test (v2):**
+1. Mail to an existing mailbox → Inbox; to an unknown address → Unrouted (+ raw copy at `FORWARD_TO`) → Create
+   mailbox → reply from it
+2. An HTML email with a picture and a PDF → picture shown, PDF downloads; reply with an attachment → received
+3. Mark as spam / Not spam stick for the next message from that sender
+4. Spam filter in log only: new strangers' threads show a filter note
+5. A signed test POST to `/api/inbound-email/alert` → `[CODE Alert]` email (done on AA 2026-12-24)
+
+**Gotchas found on AA (v2):**
+- Deploy the Worker only **after** the app that understands its posts is on production
+- Files on local disk vanish on every redeploy (PR environments, staging): re-post fixtures; use R2 on production
+- A PR environment gets a Railway domain only if its base environment's service has one
+- The AI check needs its own key per environment; never copy production's

@@ -205,3 +205,18 @@ rules without the key; the AI layer is skipped (mail let through, marked "not se
 **Suggested fix:** List `@anthropic-ai/sdk` as the standard SDK for Claude API calls, `ANTHROPIC_API_KEY` in the
 env var table (per environment, per site, never shared), and the "vendor call behind a small interface" pattern.
 **Workaround used:** Added to AA on `feat/email-v2-part5`.
+
+## [2026-12-24] docs/ARCHITECTURE.md
+**Site:** abundance-architecture
+**Type:** Error
+**Section:** Data Model, API Routes, Data Flows, Folder Notes
+**Issue:** Email v2 (shipped 2026-12-13 → 12-24) isn't in it, on top of the 2026-09-24 drift above. Missing:
+tables `mailbox`, `sender_rule`, `attachment`, `spam_label`; `conversation.title/folder/recipient/screening/mailbox`;
+`outbound_email` content columns; `contact_message` dropped. Routes `/api/mailboxes`, `/api/inbound-email/alert`,
+`/api/inbound-email/attachment`, `/api/inbox/uploads`, `/api/inbox/attachments/:id/download`. Flows: Worker v3 →
+app (message, then one signed POST per file), routing to Unrouted/Spam, the spam filter's layers (DMARC/files →
+trusted senders → AI check), daily digest + 30-day purge job. Folders `server/src/lib/ai/`, `worker/`.
+SHARED_ADMIN_MODULES.md's inbox contract has the same gap (mailboxes, folders, attachments, spam filter).
+**Suggested fix:** Refresh both from `docs/wip/email-v2.md` (spec + "built" notes) and the "Email v2" section of
+`docs/wip/email-porting-guide.md`, which lists every file, migration and env var.
+**Workaround used:** The wip spec, the porting guide and the code are the source of truth.
