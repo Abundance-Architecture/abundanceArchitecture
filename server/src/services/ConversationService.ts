@@ -9,6 +9,7 @@ import prisma from '../db';
 import * as EmailService from './EmailService';
 import * as SenderRuleService from './SenderRuleService';
 import * as AttachmentService from './AttachmentService';
+import * as SpamScreenService from './SpamScreenService';
 import { upsertPerson } from './PersonService';
 import { groupExists } from './GroupService';
 import { getSetting } from './SettingsService';
@@ -330,6 +331,7 @@ export async function markNotSpam(id: string, adminId?: string) {
       screening: manualScreening('legit', `Marked not spam${sender ? ` (${sender.fromEmail} allowed)` : ''}`, route.folder),
     },
   });
+  await SpamScreenService.recordLabel(id, 'legit', adminId);
   if (route.folder === ConversationFolder.INBOX) await ensurePerson(id);
   return getConversation(id, false);
 }
@@ -343,6 +345,7 @@ export async function markSpam(id: string, wholeDomain: boolean, adminId?: strin
   if (wholeDomain && SenderRuleService.isSharedDomain(domain)) {
     throw new ConversationError(`${domain} is used by millions of people, so it can’t be blocked as a whole. Block just this sender instead.`);
   }
+  await SpamScreenService.recordLabel(id, 'spam', adminId); // before the screening is overwritten
   const rule = await SenderRuleService.setRule(SenderRuleKind.BLOCK, sender.fromEmail, wholeDomain, adminId);
   // An earlier "Not spam" on this exact address would otherwise beat the new domain block
   if (wholeDomain) await SenderRuleService.removeAllow(sender.fromEmail);

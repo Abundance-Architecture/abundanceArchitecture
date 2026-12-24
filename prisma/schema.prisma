@@ -152,7 +152,7 @@ model Conversation {
   mailbox           String              @default("hello") // local part of the address it lives in (mailbox table)
   folder            ConversationFolder  @default(INBOX)
   recipient         String? // INBOUND-started: the address it was sent to (groups Unrouted by address)
-  screening         Json? // { verdict, reason, layer, at }: why it landed in its folder
+  screening         Json? // { verdict, reason, layer, route, at, …ai }: why it landed in its folder (InboundService.Screening)
   newsletterIssueId String?             @map("newsletter_issue_id") // set for NEWSLETTER_REPLY
   groupId           String?             @map("group_id") // set when started by emailing a Group
   group             Group?              @relation(fields: [groupId], references: [id], onDelete: SetNull)
@@ -162,12 +162,34 @@ model Conversation {
 
   messages       Message[]
   outboundEmails OutboundEmail[]
+  spamLabels     SpamLabel[]
 
   @@index([status, lastMessageAt])
   @@index([folder, lastMessageAt])
   @@index([personId])
   @@index([groupId])
   @@map("conversation")
+}
+
+/// A manual Not spam / Mark as spam, kept as a labelled example (email v2 part 5): later used as prompt examples
+/// and as an eval set for prompt or model changes. Outlives the conversation (purged after 30 days in Spam).
+model SpamLabel {
+  id             String        @id @default(cuid())
+  siteKey        String        @map("site_key")
+  conversationId String?       @map("conversation_id")
+  conversation   Conversation? @relation(fields: [conversationId], references: [id], onDelete: SetNull)
+  label          SpamLabelKind
+  features       Json // what the classifier sees (sender, subject, signals, first part of the text) + its earlier verdict
+  createdById    String?       @map("created_by_id")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  @@index([siteKey, createdAt])
+  @@map("spam_label")
+}
+
+enum SpamLabelKind {
+  LEGIT
+  SPAM
 }
 
 /// Where a conversation lives: the Inbox, Unrouted (sent to an address that isn't a mailbox), or Spam.

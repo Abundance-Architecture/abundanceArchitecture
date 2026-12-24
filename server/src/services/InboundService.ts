@@ -11,6 +11,7 @@
 // Folders (email v2 part 2a): a new thread goes to the Inbox when it was sent to an active mailbox (or a
 // reply+ address), to Unrouted when it wasn't, and to Spam when the sender is blocked. Threads keep their folder.
 // Only Inbox mail creates People and sends the "[AA Email]" notice.
+// Spam filter (part 5): new threads from senders not on the allow/block list go through SpamScreenService.
 
 import {
   ConversationChannel, ConversationFolder, ConversationStatus, MessageDirection, Prisma, SenderRuleKind,
@@ -18,7 +19,9 @@ import {
 import prisma from '../db';
 import * as EmailService from './EmailService';
 import * as SenderRuleService from './SenderRuleService';
+import * as SpamScreenService from './SpamScreenService';
 import { upsertPerson } from './PersonService';
+import { Screening } from '../lib/email/screening';
 import { brand } from '../lib/brand';
 import { splitQuotedReply } from '../lib/email/quotes';
 import { htmlToText } from '../lib/email/html';
@@ -52,15 +55,6 @@ export interface InboundPayload {
 export type InboundResult =
   | { result: 'created' | 'appended'; conversationId: string; messageId: string; folder: ConversationFolder }
   | { result: 'duplicate' | 'ignored'; reason: string };
-
-/** Stored on Conversation.screening: why a conversation landed in its folder. */
-export interface Screening {
-  verdict: 'legit' | 'spam' | 'unscreened';
-  reason: string;
-  layer: 'routing' | 'rules' | 'manual';
-  route: ConversationFolder; // where routing alone would put it (Not spam returns it there)
-  at: string;
-}
 
 const MAX_LINK_DOMAINS = 50;
 
@@ -190,10 +184,24 @@ export async function handleInbound(p: InboundPayload): Promise<InboundResult> {
     const box = routeRecipients([p.recipient, ...p.to, ...p.cc]) ?? (ours || issue ? defaultMailbox() : null);
     const route: ConversationFolder = box ? ConversationFolder.INBOX : ConversationFolder.UNROUTED;
     const rule = await SenderRuleService.match(fromEmail);
-    folder = rule?.kind === SenderRuleKind.BLOCK ? ConversationFolder.SPAM : route;
-    const screening: Screening = rule
-      ? { verdict: rule.kind === SenderRuleKind.BLOCK ? 'spam' : 'legit', reason: `${rule.kind === SenderRuleKind.BLOCK ? 'Blocked' : 'Allowed'} sender (${rule.pattern})`, layer: 'rules', route, at: new Date().toISOString() }
-      : { verdict: 'unscreened', reason: box ? `Sent to ${box.address}` : `${p.recipient} isn’t a mailbox`, layer: 'routing', route, at: new Date().toISOString() };
+    let screening: Screening;
+    if (rule) {
+      // The allow/block list beats the filter
+      folder = rule.kind === SenderRuleKind.BLOCK ? ConversationFolder.SPAM : route;
+      screening = { verdict: rule.kind === SenderRuleKind.BLOCK ? 'spam' : 'legit', reason: `${rule.kind === SenderRuleKind.BLOCK ? 'Blocked' : 'Allowed'} sender (${rule.pattern})`, layer: 'rules', route, at: new Date().toISOString() };
+    } else {
+      ({ folder, screening } = await SpamScreenService.screen({
+        route,
+        routeReason: box ? `Sent to ${box.address}` : `${p.recipient} isn’t a mailbox`,
+        recipient: p.recipient.toLowerCase(),
+        fromEmail, fromName, subject,
+        text: fullText,
+        authResults: p.authResults ?? [],
+        linkDomains: p.linkDomains ?? [],
+        bulk: !!p.listUnsubscribe,
+        attachments: p.attachments,
+      }));
+    }
 
     const conv = await prisma.conversation.create({
       data: {

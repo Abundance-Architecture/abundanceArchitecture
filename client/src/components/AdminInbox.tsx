@@ -17,7 +17,37 @@ type FolderFilter = 'inbox' | 'unrouted' | 'spam';
 
 interface Summary { open: number; waiting: number; closed: number; unread: number; unrouted?: number; spam?: number }
 
-interface Screening { verdict: string; reason: string; layer: string; at: string }
+// Mirrors server/src/lib/email/screening.ts
+interface Screening {
+  verdict: 'legit' | 'spam' | 'phishing' | 'unsure' | 'unscreened';
+  reason: string;
+  layer: 'routing' | 'rules' | 'manual' | 'trust' | 'auth' | 'files' | 'ai' | 'error';
+  at: string;
+  confidence?: number;
+  model?: string;
+  logOnly?: boolean;
+  wouldMove?: boolean;
+}
+
+const VERDICT_LABEL: Record<Screening['verdict'], string> = {
+  legit: 'Looks legitimate', spam: 'Spam', phishing: 'Phishing', unsure: 'Not sure', unscreened: 'Not screened',
+};
+
+/** One line on what the spam filter decided (part 5), or null when it didn't look at this conversation */
+function filterSummary(s: Screening | null): string | null {
+  if (!s || ['routing', 'rules', 'manual'].includes(s.layer)) return null;
+  const pct = s.confidence !== undefined ? ` (${Math.round(s.confidence * 100)}% sure)` : '';
+  const head = s.logOnly ? (s.wouldMove ? 'Spam filter, log only: would move to Spam' : 'Spam filter, log only') : 'Spam filter';
+  return `${head} · ${VERDICT_LABEL[s.verdict]}${pct}: ${s.reason}`;
+}
+
+/** Flag in the list: the filter thinks it's spam (log only) or isn't sure */
+function listFlag(s: Screening | null): string | null {
+  if (!s) return null;
+  if (s.logOnly && s.wouldMove) return `Filter: would be Spam · ${s.reason}`;
+  if (s.layer === 'ai' && s.verdict === 'unsure') return `Filter: not sure · ${s.reason}`;
+  return null;
+}
 
 export interface Mailbox { key: string; address: string; name: string; personal: boolean; active: boolean; isDefault: boolean; open: number }
 
@@ -285,6 +315,7 @@ export default function AdminInbox({ onSummaryChange }: { onSummaryChange: (s: S
                 {c.messageCount > 1 && <span>· {c.messageCount} messages</span>}
               </div>
               {folder === 'spam' && c.screening && <div style={styles.itemReason}>{c.screening.reason}</div>}
+              {folder !== 'spam' && listFlag(c.screening) && <div style={styles.itemFlag}>{listFlag(c.screening)}</div>}
             </button>
               ))}
             </div>
@@ -423,10 +454,18 @@ function FolderBar({ detail, onMoved }: { detail: Detail; onMoved: (d: Detail) =
     </div>
   );
 
+  const summary = filterSummary(detail.screening);
+
   if (detail.folder === 'INBOX') {
     if (!sender) return null;
     return (
       <>
+        {summary && (
+          <div style={{ ...styles.filterNote, ...(detail.screening?.wouldMove ? styles.filterNoteWarn : {}) }}
+            title={detail.screening?.model ? `Checked by ${detail.screening.model}` : undefined}>
+            {summary}
+          </div>
+        )}
         {!confirmSpam && (
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: -4 }}>
             <button onClick={() => setConfirmSpam(true)} style={styles.linkBtn}>Mark as spam…</button>
@@ -445,6 +484,12 @@ function FolderBar({ detail, onMoved }: { detail: Detail; onMoved: (d: Detail) =
         <strong>{detail.folder === 'SPAM' ? 'Spam' : 'Unrouted'}</strong>
         {' · '}{detail.screening?.reason ?? (detail.folder === 'SPAM' ? 'Blocked sender' : `Sent to ${detail.recipient ?? 'an unknown address'}`)}
       </div>
+      {summary && detail.folder !== 'SPAM' && <div style={{ fontSize: '0.78rem' }}>{summary}</div>}
+      {detail.folder === 'SPAM' && detail.screening?.layer === 'ai' && detail.screening.confidence !== undefined && (
+        <div style={{ fontSize: '0.78rem' }}>
+          Moved by the spam filter: {VERDICT_LABEL[detail.screening.verdict].toLowerCase()}, {Math.round(detail.screening.confidence * 100)}% sure.
+        </div>
+      )}
       {detail.folder === 'SPAM' ? (
         <div style={styles.folderActions}>
           <span style={{ flex: 1 }}>Not spam allows this sender from now on.</span>
@@ -934,6 +979,9 @@ const styles: Record<string, React.CSSProperties> = {
   folderNote: { fontSize: '0.75rem', color: '#888', margin: '0.25rem 0.25rem 0.5rem', lineHeight: 1.4 },
   groupHead: { display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.8rem', color: '#444', padding: '0.6rem 0.25rem 0.35rem', borderBottom: '1px solid #eee', marginBottom: 4 },
   itemReason: { fontSize: '0.7rem', color: '#a33', marginTop: 2 },
+  itemFlag: { fontSize: '0.7rem', color: '#8a5a00', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  filterNote: { fontSize: '0.78rem', color: '#556', background: '#f6f6f2', border: '1px solid #e6e4da', borderRadius: 6, padding: '0.4rem 0.6rem', marginTop: '0.6rem' },
+  filterNoteWarn: { color: '#7a4b00', background: '#fdf6e7', border: '1px solid #f0dcae' },
   folderBanner: { background: '#f4f6fa', border: '1px solid #dde3ee', borderRadius: 6, padding: '0.6rem 0.75rem', marginTop: '0.6rem', fontSize: '0.83rem', color: '#334', display: 'flex', flexDirection: 'column', gap: 8 },
   folderBannerSpam: { background: '#fbf1f1', border: '1px solid #efd5d5', color: '#533' },
   folderActions: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: '0.8rem', color: '#555' },

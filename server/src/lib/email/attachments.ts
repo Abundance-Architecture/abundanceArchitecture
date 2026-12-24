@@ -30,6 +30,42 @@ export function isBlockedForSending(filename: string): boolean {
   return BLOCKED_EXTENSIONS.has(extensionOf(filename));
 }
 
+// Inbound mail from strangers with these attached is held in Spam by the filter (part 5): programs and scripts,
+// disk images (a common way to smuggle programs past scanners), and Office files that can run macros
+const RISKY_PROGRAMS = new Set(`exe scr com bat cmd pif msi msp vbs vbe js jse wsf wsh hta ps1 lnk reg jar cpl iso img vhd
+vhdx appx msix application gadget`.split(/\s+/));
+const MACRO_OFFICE = new Set('docm dotm xlsm xltm xlam xlsb pptm potm ppam ppsm sldm'.split(' '));
+
+/** Why a file from a stranger is held, by its name alone; null when the name looks fine */
+export function riskyByName(filename: string): string | null {
+  const ext = extensionOf(filename);
+  if (RISKY_PROGRAMS.has(ext)) return 'a program or script';
+  if (MACRO_OFFICE.has(ext)) return 'an Office file that can run macros';
+  return null;
+}
+
+/**
+ * Why a file is held, by its first bytes: a program whose name says otherwise (MZ = Windows, ELF = Linux, Mach-O,
+ * #! = script), or a password-locked zip (no scanner can see inside). Null when nothing stands out.
+ */
+export function riskyByContent(filename: string, bytes: Buffer): string | null {
+  const ext = extensionOf(filename);
+  const named = RISKY_PROGRAMS.has(ext);
+  const head = bytes.subarray(0, 4);
+  const isProgram = (head[0] === 0x4d && head[1] === 0x5a)                       // MZ
+    || head.equals(Buffer.from([0x7f, 0x45, 0x4c, 0x46]))                         // ELF
+    || [0xfeedface, 0xfeedfacf, 0xcefaedfe, 0xcffaedfe].includes(head.length === 4 ? head.readUInt32BE(0) : 0); // Mach-O
+  if (isProgram && !named) return 'a program disguised as another kind of file';
+  if (!named && bytes[0] === 0x23 && bytes[1] === 0x21 && !['sh', 'py', 'pl', 'rb', 'txt', ''].includes(ext)) {
+    return 'a script disguised as another kind of file';
+  }
+  // Zip local file header (PK\3\4): bit 0 of the general-purpose flags = encrypted
+  if (bytes.length > 8 && bytes.readUInt32LE(0) === 0x04034b50 && (bytes.readUInt16LE(6) & 1) === 1) {
+    return 'a password-protected archive';
+  }
+  return null;
+}
+
 /** A filename safe to store and show: no path parts, no control characters, not empty, at most 200 chars. */
 export function cleanFilename(raw: string | null | undefined, fallback = 'attachment'): string {
   const base = (raw ?? '').split(/[\\/]/).pop() ?? '';
