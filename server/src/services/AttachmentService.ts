@@ -10,6 +10,7 @@
 import { ConversationFolder, MessageDirection, Prisma } from '@prisma/client';
 import prisma from '../db';
 import * as storage from '../lib/storage';
+import * as SpamScreenService from './SpamScreenService';
 import {
   MAX_INBOUND_FILE_BYTES, MAX_INLINE_IMAGE_BYTES, MAX_OUTBOUND_FILES, MAX_OUTBOUND_TOTAL_BYTES, PENDING_UPLOAD_MAX_AGE_MS,
   cleanContentId, cleanContentType, cleanFilename, isBlockedForSending, storageKeyFor,
@@ -57,6 +58,9 @@ export async function storeInbound(messageId: string, meta: InboundFileMeta, byt
     data: { messageId, filename, contentType, size: bytes.length, contentId, inline: !!meta.inline && !!contentId, storageKey },
     select: PUBLIC_SELECT,
   });
+  // Spam filter: a disguised program or locked archive from a stranger holds the conversation (part 5)
+  await SpamScreenService.checkArrivedFile(messageId, filename, bytes)
+    .catch((err) => console.error('[spam] file check failed:', err instanceof Error ? err.message : err));
   return { attachment, duplicate: false };
 }
 

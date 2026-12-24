@@ -485,6 +485,32 @@ Part 2 may split into 2a + 2b:
 3. **(5) Spam screening.** Layers A–C, `SpamLabel`, settings (model, threshold, on/off), health panel.
    Ships switched off; turn on after a week of reviewing its verdicts in log-only mode
 
+**Part 5 built 2026-12-24 (branch `feat/email-v2-part5`).** Karl's decisions: Opus 5.5 by default (a setting;
+Haiku 5.5 offered), sending first-contact mail to the Anthropic API is fine (a privacy-policy line when the site
+launches), an AA-only `ANTHROPIC_API_KEY` per environment (Karl creates it in the Claude Console). Karl wants to
+explore moving off vendor platforms later, so the AI call sits behind a provider-neutral interface.
+- `lib/ai/emailClassifier.ts` (interface, model list, test hook) + `lib/ai/anthropicClassifier.ts`: one call, no
+  tools, structured JSON `{verdict, confidence, reason}` validated server-side, effort `low`, cached system prompt,
+  email in `<email>` tags as untrusted data, 8 s timeout, no SDK retries, server-side refusal fallback on Opus
+  (`fallbacks: "default"`); a refusal, timeout or bad answer throws and the caller fails open
+- `services/SpamScreenService.ts`: only new threads from senders not on the allow/block list. A: `dmarc=fail` →
+  Spam (`auth`); a program/script/disk image or macro Office file by name → Spam (`files`). B: admin, someone we've
+  emailed, subscriber, group member → Inbox (`trust`), no AI. C: AI; spam/phishing at ≥ threshold → Spam. No key →
+  let through, "not set up". `checkArrivedFile`: when a file arrives, a disguised program (MZ/ELF/Mach-O/`#!`) or
+  password-locked zip on the message that started a stranger's thread → Spam
+- Settings → Spam filter: `spam.mode` off / log / on (default **off**), `spam.model`, `spam.threshold` (60–90%,
+  default 70%). Log mode stores `logOnly` + `wouldMove` on the screening and moves nothing
+- `spam_label` table (migration `…_spam_labels`): every Not spam / Mark as spam stores what the classifier saw +
+  its earlier verdict (survives the 30-day purge). Not yet fed back into the prompt (later, with an eval)
+- Admin: a filter note on the thread ("Spam filter, log only: would move to Spam · Phishing (92% sure): …"), an
+  amber flag in the list for would-be-spam and "not sure", the AI's confidence on Spam it moved
+- New dependency `@anthropic-ai/sdk ^1.25.0` (logged in SHARED_FEEDBACK); `.env.example` has `ANTHROPIC_API_KEY`
+- Local checks: 25/25 on an isolated DB with a stand-in classifier (off/log/on, threshold, every layer, allow
+  rule, threads unscreened, fail open, no key, Unrouted, file arrival in on and log mode, labels). The real API
+  call is first exercised on the PR environment (no key locally)
+- Not built yet: the Health panel (§6); prompt examples from labels; DMARC Management (Karl, dashboard)
+- Rollout: deploy with the filter off → Karl sets log only → a week of reviewing verdicts → on
+
 **2a built 2026-12-13 (branch `feat/email-v2-part2`):**
 - Schema (migration `…_conversation_folders`): `Conversation.folder` (INBOX/UNROUTED/SPAM), `recipient` (address a
   new inbound thread was sent to), `screening` JSON `{verdict, reason, layer: routing|rules|manual, route, at}`;
