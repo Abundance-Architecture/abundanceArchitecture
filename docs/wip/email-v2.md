@@ -1,11 +1,22 @@
 # Email v2
 
-*Started 2026-12-12 with Karl. Status: **parts 1, 2 and 3 live in production (2 + 3 shipped 2026-12-22, PR #34);
-part 4 (attachments) built 2026-12-23, in test; part 5 (AI spam screening) not started.** Each part is one PR, tested on Railway `staging`
-before prod. Reference implementation for HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the
+*Started 2026-12-12 with Karl. Status: **parts 1–4 live in production (2 + 3 shipped 2026-12-22, PR #34; 4 shipped
+2026-12-24, PRs #38 + #39, Worker v3); part 5 (AI spam screening) next.** Each part is one PR, tested on its PR
+environment and Railway `staging` before prod. Reference implementation for HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the
 porting guide current.*
 
-## Resume here (updated 2026-12-23)
+## Resume here (updated 2026-12-24)
+
+**Part 4 SHIPPED to production 2026-12-24.** PR #38 → `main` (staging: migration applied on the prod-data copy,
+Karl checked the Inbox) → PR #39 `main` → `release` (production `9279d86`: migration `…_message_attachments`
+applied, site/admin up). **Worker v3 deployed** (version `102945d9`). Real-mail test by Karl: Gmail → `karl@`
+with a PDF and a pasted picture (both shown/downloadable), reply with an attachment received in Gmail. Worker log:
+no errors. Karl is now using it with real mail.
+
+**Next: part 5 (AI spam screening)**, plus the rule-based file checks from the virus-scanning note below. Later
+attachment changes (Karl's notes, below): embedded pictures in compose, preview, thumbnails, virus scanner.
+
+*Earlier (2026-12-23), the part 4 test plan:*
 
 **Part 4 (attachments + inline images) built on `feat/email-v2-part4`**, local checks pass (see Part 4).
 **PR #38** (into `main`) is open; its PR environment (`abundancearchitecture-abundancearchitecture-pr-38.up.railway.app`)
@@ -28,6 +39,9 @@ deployed commit `c4518d5` and Karl is logged in. Claude posted 2 signed fixtures
 
 **Karl's PR-env test (2026-12-24):** item 1 passed except the embedded picture didn't appear as a file in Plain
 text (fixed: the list followed "has HTML", not the view shown). Everything else checked out.
+
+**Old mail stays as it was:** messages from before Worker v3 keep their "see the original" file list; their files
+and embedded pictures were never sent to the app and won't be fetched (the backup mailbox has them).
 
 **Karl's attachment UX notes (2026-12-24), to do later, NOT now:**
 - **Preview instead of download:** open an attachment in a preview modal, as Gmail does (images, PDFs, text),
