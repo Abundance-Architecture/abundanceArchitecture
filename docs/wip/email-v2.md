@@ -1,11 +1,32 @@
 # Email v2
 
-*Started 2026-12-12 with Karl. Status: **parts 1–4 live in production (2 + 3 shipped 2026-12-22, PR #34; 4 shipped
-2026-12-24, PRs #38 + #39, Worker v3); part 5 (AI spam screening) next.** Each part is one PR, tested on its PR
-environment and Railway `staging` before prod. Reference implementation for HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the
-porting guide current.*
+*Started 2026-12-12 with Karl. Status: **all five parts live in production.** Part 4 (attachments) shipped
+2026-12-24 (PRs #38/#39, Worker v3); part 5 (spam filter) shipped 2026-12-24 (PR #41 → release PR #42), running
+in **log only** since then. Each part is one PR, tested on its PR environment and staging before prod. Reference
+implementation for HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the porting guide current.*
 
 ## Resume here (updated 2026-12-24)
+
+**Part 5 (spam filter) is on production** (deploy `03a1140`, 2026-12-24: migration `…_spam_labels` applied,
+site + admin 200). No Worker change. `ANTHROPIC_API_KEY` is set on production, staging and PR environments
+(each its own key). Karl set **Settings → Spam filter → Log only** on production on 2026-12-24.
+
+**Next, in order:**
+1. ☐ A week of log only (until about 2026-12-31): Karl watches the amber flags and filter notes on real new
+   threads; marks mistakes with Not spam / Mark as spam (each one is stored in `spam_label`)
+2. ☐ Review together: any wrong "would move" verdicts → adjust the threshold or the prompt; then Karl sets **On**
+3. Later (not scheduled): the Health panel (§6), prompt examples from labels (with an eval), DMARC Management
+   (Karl, Cloudflare dashboard), attachment preview/thumbnails/virus scanning and embedded pictures in compose
+   (Karl's notes below), Resend per-recipient delivery question
+
+**PR-41 test with real Opus 5.5 (2026-12-24), filter on:** legit stranger → Inbox (95%); subscriber Ben →
+Inbox (trust, no AI); SEO spam (97%), fake Microsoft phishing (98%), prompt injection (97%, flagged as
+manipulation) → Spam; DMARC fail → Spam (auth); `.xlsm` → Spam (files); a program disguised as `.pdf` → Spam
+(the AI called it phishing, 80%, before the file arrived). Then log only: everything stayed in the Inbox with
+"would move" notes, except two senders Karl had Marked as spam (block rules apply in every mode). Karl: "they
+make sense".
+
+*Earlier (2026-12-24), part 4 shipped:*
 
 **Part 4 SHIPPED to production 2026-12-24.** PR #38 → `main` (staging: migration applied on the prod-data copy,
 Karl checked the Inbox) → PR #39 `main` → `release` (production `9279d86`: migration `…_message_attachments`
@@ -503,7 +524,7 @@ Part 2 may split into 2a + 2b:
 3. **(5) Spam screening.** Layers A–C, `SpamLabel`, settings (model, threshold, on/off), health panel.
    Ships switched off; turn on after a week of reviewing its verdicts in log-only mode
 
-**Part 5 built 2026-12-24 (branch `feat/email-v2-part5`).** Karl's decisions: Opus 5.5 by default (a setting;
+**Part 5 built and shipped 2026-12-24 (PR #41, release PR #42; log only on production).** Karl's decisions: Opus 5.5 by default (a setting;
 Haiku 5.5 offered), sending first-contact mail to the Anthropic API is fine (a privacy-policy line when the site
 launches), an AA-only `ANTHROPIC_API_KEY` per environment (Karl creates it in the Claude Console). Karl wants to
 explore moving off vendor platforms later, so the AI call sits behind a provider-neutral interface.
