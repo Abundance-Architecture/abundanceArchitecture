@@ -1,11 +1,22 @@
 # Email v2
 
-*Started 2026-12-12 with Karl. Status: **parts 1, 2 and 3 live in production (2 + 3 shipped 2026-12-22, PR #34);
-part 4 (attachments) built 2026-12-23, in test; part 5 (AI spam screening) not started.** Each part is one PR, tested on Railway `staging`
-before prod. Reference implementation for HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the
+*Started 2026-12-12 with Karl. Status: **parts 1–4 live in production (2 + 3 shipped 2026-12-22, PR #34; 4 shipped
+2026-12-24, PRs #38 + #39, Worker v3); part 5 (AI spam screening) next.** Each part is one PR, tested on its PR
+environment and Railway `staging` before prod. Reference implementation for HU / FMW / myGalleryWorks: keep site identity in `brand.ts` and the
 porting guide current.*
 
-## Resume here (updated 2026-12-23)
+## Resume here (updated 2026-12-24)
+
+**Part 4 SHIPPED to production 2026-12-24.** PR #38 → `main` (staging: migration applied on the prod-data copy,
+Karl checked the Inbox) → PR #39 `main` → `release` (production `9279d86`: migration `…_message_attachments`
+applied, site/admin up). **Worker v3 deployed** (version `102945d9`). Real-mail test by Karl: Gmail → `karl@`
+with a PDF and a pasted picture (both shown/downloadable), reply with an attachment received in Gmail. Worker log:
+no errors. Karl is now using it with real mail.
+
+**Next: part 5 (AI spam screening)**, plus the rule-based file checks from the virus-scanning note below. Later
+attachment changes (Karl's notes, below): embedded pictures in compose, preview, thumbnails, virus scanner.
+
+*Earlier (2026-12-23), the part 4 test plan:*
 
 **Part 4 (attachments + inline images) built on `feat/email-v2-part4`**, local checks pass (see Part 4).
 **PR #38** (into `main`) is open; its PR environment (`abundancearchitecture-abundancearchitecture-pr-38.up.railway.app`)
@@ -29,6 +40,9 @@ deployed commit `c4518d5` and Karl is logged in. Claude posted 2 signed fixtures
 **Karl's PR-env test (2026-12-24):** item 1 passed except the embedded picture didn't appear as a file in Plain
 text (fixed: the list followed "has HTML", not the view shown). Everything else checked out.
 
+**Old mail stays as it was:** messages from before Worker v3 keep their "see the original" file list; their files
+and embedded pictures were never sent to the app and won't be fetched (the backup mailbox has them).
+
 **Karl's attachment UX notes (2026-12-24), to do later, NOT now:**
 - **Preview instead of download:** open an attachment in a preview modal, as Gmail does (images, PDFs, text),
   with Download as a button there. Security to work out: preview must not render untrusted HTML/SVG on the
@@ -36,6 +50,10 @@ text (fixed: the list followed "has HTML", not the view shown). Everything else 
   download only). Same Spam rule
 - **Thumbnails:** show a thumbnail card per attachment instead of a text button (image thumbnails; PDF first page;
   an icon + type for others). Probably server-made thumbnails for images/PDFs, cached in storage
+- **Embedded pictures when composing (future change, Karl 2026-12-24):** paste / drag / 🖼 button puts a picture in
+  the Reply/Compose editor where it should appear; it uploads at once (images only: JPG/PNG/GIF/WebP, counts
+  toward 25 MB) and is sent as an inline attachment (Resend `contentId`, `<img src="cid:…">`), so Gmail/Outlook
+  show it in the body. The sent message's view shows it the same way as received mail. ~half a day; own PR
 - **Virus/malware scanning of attachments (future):** the AI filter judges context only, not file bytes. Options:
   (1) rule checks with part 5: content vs extension mismatch, macro Office files (`.docm`/`.xlsm`), encrypted
   archives, executables → held like Spam until released; (2) ClamAV as its own Railway service (~1–1.5 GB RAM,
@@ -484,6 +502,32 @@ Part 2 may split into 2a + 2b:
    this address". Remove `APP_LOCAL_PARTS` everywhere; update porting guide and brand.ts comment
 3. **(5) Spam screening.** Layers A–C, `SpamLabel`, settings (model, threshold, on/off), health panel.
    Ships switched off; turn on after a week of reviewing its verdicts in log-only mode
+
+**Part 5 built 2026-12-24 (branch `feat/email-v2-part5`).** Karl's decisions: Opus 5.5 by default (a setting;
+Haiku 5.5 offered), sending first-contact mail to the Anthropic API is fine (a privacy-policy line when the site
+launches), an AA-only `ANTHROPIC_API_KEY` per environment (Karl creates it in the Claude Console). Karl wants to
+explore moving off vendor platforms later, so the AI call sits behind a provider-neutral interface.
+- `lib/ai/emailClassifier.ts` (interface, model list, test hook) + `lib/ai/anthropicClassifier.ts`: one call, no
+  tools, structured JSON `{verdict, confidence, reason}` validated server-side, effort `low`, cached system prompt,
+  email in `<email>` tags as untrusted data, 8 s timeout, no SDK retries, server-side refusal fallback on Opus
+  (`fallbacks: "default"`); a refusal, timeout or bad answer throws and the caller fails open
+- `services/SpamScreenService.ts`: only new threads from senders not on the allow/block list. A: `dmarc=fail` →
+  Spam (`auth`); a program/script/disk image or macro Office file by name → Spam (`files`). B: admin, someone we've
+  emailed, subscriber, group member → Inbox (`trust`), no AI. C: AI; spam/phishing at ≥ threshold → Spam. No key →
+  let through, "not set up". `checkArrivedFile`: when a file arrives, a disguised program (MZ/ELF/Mach-O/`#!`) or
+  password-locked zip on the message that started a stranger's thread → Spam
+- Settings → Spam filter: `spam.mode` off / log / on (default **off**), `spam.model`, `spam.threshold` (60–90%,
+  default 70%). Log mode stores `logOnly` + `wouldMove` on the screening and moves nothing
+- `spam_label` table (migration `…_spam_labels`): every Not spam / Mark as spam stores what the classifier saw +
+  its earlier verdict (survives the 30-day purge). Not yet fed back into the prompt (later, with an eval)
+- Admin: a filter note on the thread ("Spam filter, log only: would move to Spam · Phishing (92% sure): …"), an
+  amber flag in the list for would-be-spam and "not sure", the AI's confidence on Spam it moved
+- New dependency `@anthropic-ai/sdk ^1.25.0` (logged in SHARED_FEEDBACK); `.env.example` has `ANTHROPIC_API_KEY`
+- Local checks: 25/25 on an isolated DB with a stand-in classifier (off/log/on, threshold, every layer, allow
+  rule, threads unscreened, fail open, no key, Unrouted, file arrival in on and log mode, labels). The real API
+  call is first exercised on the PR environment (no key locally)
+- Not built yet: the Health panel (§6); prompt examples from labels; DMARC Management (Karl, dashboard)
+- Rollout: deploy with the filter off → Karl sets log only → a week of reviewing verdicts → on
 
 **2a built 2026-12-13 (branch `feat/email-v2-part2`):**
 - Schema (migration `…_conversation_folders`): `Conversation.folder` (INBOX/UNROUTED/SPAM), `recipient` (address a

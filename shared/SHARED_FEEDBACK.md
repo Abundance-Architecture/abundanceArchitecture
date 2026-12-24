@@ -192,3 +192,16 @@ was the alternative and is much heavier on the server.
 **Suggested fix:** List both as the standard choices for email HTML, and add `sanitize-html` to the packages to
 unpin when local dev moves to Node 22+.
 **Workaround used:** Added to AA on `feat/email-v2-part3`.
+
+## [2026-12-24] SHARED_TECH_STACK.md
+**Site:** abundance-architecture
+**Type:** Suggestion
+**Section:** Version Pins / approved packages; Environment variables
+**Issue:** Email v2 part 5 (spam screening) adds the official Claude SDK `@anthropic-ai/sdk ^1.25.0` (server) and
+a new secret `ANTHROPIC_API_KEY` (one AA-only key per environment). The AI call sits behind a provider-neutral
+interface (`server/src/lib/ai/emailClassifier.ts`, adapter `anthropicClassifier.ts`) so another provider can be
+swapped in; Karl wants to keep that option open across projects. Sites porting the email module get the filter's
+rules without the key; the AI layer is skipped (mail let through, marked "not set up").
+**Suggested fix:** List `@anthropic-ai/sdk` as the standard SDK for Claude API calls, `ANTHROPIC_API_KEY` in the
+env var table (per environment, per site, never shared), and the "vendor call behind a small interface" pattern.
+**Workaround used:** Added to AA on `feat/email-v2-part5`.

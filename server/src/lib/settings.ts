@@ -6,6 +6,7 @@
 // Resolution order for a value: saved in DB → env var fallback (if defined) → default.
 
 import { defaultMailbox, mailboxes } from './email/mailboxes';
+import { MODELS } from './ai/emailClassifier';
 
 export type SettingType = 'text' | 'multiline' | 'number' | 'select';
 
@@ -62,6 +63,42 @@ export const SETTINGS = [
     maxLength: 300,
   },
   // Signatures moved onto each mailbox (Settings → Mailboxes). Old `inbox.signature*` rows seed them once.
+  {
+    key: 'spam.mode',
+    group: 'Spam filter',
+    label: 'Spam filter',
+    help: 'Screens new mail from senders you haven’t dealt with: hard rules (failed authentication, programs or macro files attached), then an AI check. “Log only” records what it would do on each conversation without moving anything: use it for a week to check its judgment before switching it on. Your allow/block lists apply in every mode.',
+    type: 'select',
+    default: 'off',
+    options: [
+      { value: 'off', label: 'Off' },
+      { value: 'log', label: 'Log only (shows its verdict, moves nothing)' },
+      { value: 'on', label: 'On (moves spam and phishing to Spam)' },
+    ],
+  },
+  {
+    key: 'spam.model',
+    group: 'Spam filter',
+    label: 'AI model',
+    help: 'Which model reads first-contact mail. Only mail from strangers is sent to it (to the Anthropic API); people you’ve replied to, subscribers and group members are never screened.',
+    type: 'select',
+    default: MODELS[0].value,
+    options: MODELS,
+  },
+  {
+    key: 'spam.threshold',
+    group: 'Spam filter',
+    label: 'How sure before moving to Spam',
+    help: 'The AI rates how sure it is. Mail rated spam or phishing at this level or above goes to Spam; anything less sure stays in the Inbox with the AI’s note.',
+    type: 'select',
+    default: '0.7',
+    options: [
+      { value: '0.6', label: '60% (catches more, more mistakes)' },
+      { value: '0.7', label: '70% (recommended)' },
+      { value: '0.8', label: '80%' },
+      { value: '0.9', label: '90% (only clear cases)' },
+    ],
+  },
 ] as const satisfies readonly SettingDefinition[];
 
 export type SettingKey = (typeof SETTINGS)[number]['key'];
