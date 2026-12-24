@@ -29,6 +29,37 @@ export async function tryRestoreSession(): Promise<boolean> {
   return false;
 }
 
+/** Raw response (for file downloads), with the same auth and refresh as apiFetch; errors throw with the server's message. */
+export async function apiResponse(path: string, options: RequestInit = {}): Promise<Response> {
+  const headers: Record<string, string> = {
+    ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+    ...(options.headers as Record<string, string> ?? {}),
+  };
+  const res = await fetch(path, { ...options, headers, credentials: 'include' });
+  if (res.status === 401 && accessToken) {
+    const refreshRes = await fetch('/api/auth/refresh', { method: 'POST', credentials: 'include' });
+    if (refreshRes.ok) {
+      const data = await refreshRes.json() as { accessToken: string };
+      setAccessToken(data.accessToken);
+      return apiResponse(path, options);
+    }
+    clearAccessToken();
+    window.location.reload();
+    throw new Error('Session expired');
+  }
+  if (!res.ok) {
+    let message = `API error ${res.status}`;
+    try {
+      const data = await res.json() as { error?: unknown };
+      if (typeof data.error === 'string') message = data.error;
+    } catch {
+      // non-JSON error body — keep the status message
+    }
+    throw new Error(message);
+  }
+  return res;
+}
+
 export async function apiFetch<T = unknown>(path: string, options: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     // JSON bodies only — FormData uploads need the browser to set the multipart boundary itself

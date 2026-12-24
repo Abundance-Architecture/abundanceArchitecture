@@ -6,6 +6,7 @@ import AddressListInput from './AddressListInput';
 import { conversationTitle } from '../conversationTitle';
 import { formatPhone } from '../phone';
 import RichEditor, { isBlankHtml } from './RichEditor';
+import { AttachmentPicker, FileInfo, MessageFiles, discardUploads } from './Attachments';
 import MessageHtml from './MessageHtml';
 
 type Status = 'OPEN' | 'WAITING' | 'CLOSED';
@@ -53,7 +54,8 @@ interface Message {
   hasHtml: boolean; // fetch the sanitized HTML from /api/inbox/messages/:id/html
   createdAt: string;
   meta: { phone?: string } | null;
-  attachments: { filename: string; contentType: string; size: number }[] | null;
+  attachments: { filename: string; contentType: string; size: number }[] | null; // what the email listed
+  files: FileInfo[]; // what we have stored (part 4); older mail has none
   outboundEmail: { status: string; error: string | null } | null;
 }
 
@@ -533,6 +535,7 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
 }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [body, setBody] = useState('');
+  const [files, setFiles] = useState<FileInfo[]>([]);
   const [to, setTo] = useState<string[]>([]);
   const [cc, setCc] = useState<string[]>([]);
   const [bcc, setBcc] = useState<string[]>([]);
@@ -549,6 +552,7 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
   }
 
   useEffect(() => {
+    setFiles([]); // unsent uploads from another thread are cleared by the server after a day
     apiFetch<Detail>(`/api/inbox/conversations/${id}`).then((d) => { setDetail(d); loadRecipients(d); onChanged(); });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -563,11 +567,12 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
     setNotice({ text: 'Sending…' });
     try {
       const d = await apiFetch<Detail>(`/api/inbox/conversations/${id}/reply`, {
-        method: 'POST', body: JSON.stringify({ html: body, close, to, cc, bcc }),
+        method: 'POST', body: JSON.stringify({ html: body, close, to, cc, bcc, attachmentIds: files.map((f) => f.id) }),
       });
       setDetail(d);
       loadRecipients(d);
       setBody('');
+      setFiles([]);
       setNotice({ text: close ? 'Sent and closed' : 'Sent — moved to Waiting' });
       onChanged();
     } catch (err) {
@@ -630,9 +635,6 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
             <Participants m={m} />
             {m.meta?.phone && <div style={styles.msgExtra}>📞 {formatPhone(m.meta.phone)}</div>}
             <MessageContent m={m} />
-            {m.attachments && m.attachments.length > 0 && (
-              <div style={styles.msgExtra}>📎 {m.attachments.map((a) => a.filename).join(', ')} <em>(see the original in your email inbox)</em></div>
-            )}
             {m.outboundEmail && (
               <div style={{ ...styles.msgExtra, color: ['FAILED', 'BOUNCED', 'COMPLAINED', 'SUPPRESSED'].includes(m.outboundEmail.status) ? '#b22' : '#888' }}
                 title={m.outboundEmail.error ?? undefined}>
@@ -651,6 +653,7 @@ export function Thread({ id, onChanged, showSidebar, mailboxes, onOpenConversati
         <RichEditor value={body} onChange={(html) => { setBody(html); setNotice(null); }} minHeight={130} maxHeight={320}
           placeholder={`Reply from ${fromAddress}… (signature is added automatically)`}
           onSubmit={() => { if (!busy && !isBlankHtml(body) && to.length) send(false); }} />
+        <AttachmentPicker files={files} onChange={setFiles} disabled={busy} />
         <div style={styles.replyActions}>
           {!showBcc && <button onClick={() => setShowBcc(true)} style={styles.linkBtn}>Bcc</button>}
           {(to.join() !== detail.replyAll.to.join() || cc.join() !== detail.replyAll.cc.join()) && (
@@ -683,10 +686,17 @@ function Participants({ m }: { m: Message }) {
   );
 }
 
-// Formatted (HTML) when the message has it, else plain text; either can switch to the other
+// Formatted (HTML) when the message has it, else plain text; either can switch to the other. Then its files:
+// embedded pictures are listed only when the text view is showing (the formatted view shows them in place)
 function MessageContent({ m }: { m: Message }) {
   const [asText, setAsText] = useState(!m.hasHtml);
-  if (!asText) return <MessageHtml messageId={m.id} onShowText={() => setAsText(true)} />;
+  const files = m.files?.length > 0
+    ? <MessageFiles files={m.files} showInline={asText} />
+    : m.attachments && m.attachments.length > 0 && (
+      // Mail from before files were kept (or a file that didn't arrive): the original has it
+      <div style={styles.msgExtra}>📎 {m.attachments.map((a) => a.filename).join(', ')} <em>(see the original in your email inbox)</em></div>
+    );
+  if (!asText) return <><MessageHtml messageId={m.id} onShowText={() => setAsText(true)} />{files}</>;
   return (
     <>
       <div style={styles.msgBody}>{m.text}</div>
@@ -696,6 +706,7 @@ function MessageContent({ m }: { m: Message }) {
           Formatted
         </button>
       )}
+      {files}
     </>
   );
 }
@@ -789,6 +800,7 @@ export function Compose({ mailboxes: allBoxes, initialGroupId = null, initialTo 
   const [groupHidden, setGroupHidden] = useState(false); // add members as Bcc instead of To
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
+  const [files, setFiles] = useState<FileInfo[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -817,7 +829,10 @@ export function Compose({ mailboxes: allBoxes, initialGroupId = null, initialTo 
     try {
       const d = await apiFetch<Detail>('/api/inbox/conversations', {
         method: 'POST',
-        body: JSON.stringify({ to: toFinal, cc, bcc, subject, html: body, ...(from ? { from } : {}), ...(group ? { groupId: group.id } : {}) }),
+        body: JSON.stringify({
+          to: toFinal, cc, bcc, subject, html: body, attachmentIds: files.map((f) => f.id),
+          ...(from ? { from } : {}), ...(group ? { groupId: group.id } : {}),
+        }),
       });
       onSent(d.id);
     } catch (err) {
@@ -879,9 +894,10 @@ export function Compose({ mailboxes: allBoxes, initialGroupId = null, initialTo 
       )}
       <input value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="Subject" style={styles.input} />
       <RichEditor value={body} onChange={setBody} minHeight={240} placeholder="Message… (signature is added automatically)" />
+      <AttachmentPicker files={files} onChange={setFiles} disabled={busy} />
       <div style={styles.replyActions}>
         {error && <span style={{ fontSize: '0.8rem', color: '#b22' }}>{error}</span>}
-        <button onClick={onCancel} style={styles.btnSm} disabled={busy}>Cancel</button>
+        <button onClick={() => { discardUploads(files); onCancel(); }} style={styles.btnSm} disabled={busy}>Cancel</button>
         <button onClick={send} style={styles.btnPrimary} disabled={busy || !toFinal.length || !subject.trim() || isBlankHtml(body)}>
           {busy ? 'Sending…' : count > 1 ? `Send to ${count}` : 'Send'}
         </button>

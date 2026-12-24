@@ -19,7 +19,7 @@ import groupsRouter from './routes/groups';
 import sharePagesRouter from './routes/sharePages';
 import { startNewsletterQueue } from './jobs/newsletterQueue';
 import { resendWebhookHandler } from './routes/webhooks';
-import { inboundAlertHandler, inboundEmailHandler } from './routes/inbound';
+import { inboundAlertHandler, inboundAttachmentHandler, inboundEmailHandler } from './routes/inbound';
 import { startInboundMaintenance } from './jobs/inboundMaintenance';
 import { turnstileSiteKey } from './lib/turnstile';
 import { clientIp } from './lib/clientIp';
@@ -31,6 +31,8 @@ const port = process.env.PORT || 3000;
 app.post('/api/webhooks/resend', express.raw({ type: '*/*', limit: '1mb' }), resendWebhookHandler);
 app.post('/api/inbound-email', express.raw({ type: '*/*', limit: '2mb' }), inboundEmailHandler);
 app.post('/api/inbound-email/alert', express.raw({ type: '*/*', limit: '16kb' }), inboundAlertHandler);
+// One file per request, raw bytes (Email Routing caps a whole message at 25 MB)
+app.post('/api/inbound-email/attachment', express.raw({ type: '*/*', limit: '26mb' }), inboundAttachmentHandler);
 
 app.use(express.json());
 app.use(cookieParser());

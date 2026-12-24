@@ -54,10 +54,14 @@ post-incident review Karl wants to do.
   the DB (Settings → Mailboxes), Unrouted/Spam folders + sender rules, Worker v2 deployed (all addresses reach the
   app), sanitized HTML display, TipTap rich compose + HTML signatures, PR-environment sample seed
   (`scripts/seed-sample.ts`), `public/admin/` no longer committed. Prod-tested by Karl with real mail
-  (`knowledgescout@` → Unrouted → Create mailbox → reply). Next: parts 4 (attachments) and 5 (AI spam); small
-  leftovers in the wip file's "Resume here"**
+  (`knowledgescout@` → Unrouted → Create mailbox → reply). Part 4 (attachments + inline images) BUILT 2026-12-23
+  on `feat/email-v2-part4`, PR #38 open, Karl testing on its PR environment; Worker v3 deploys only after prod.
+  Start from the wip file's "Resume here". Then part 5 (AI spam)**
 - **Git + Railway flow change (Karl, started 2026-12-22):** repos move to a GitHub org "Abundance Architecture"
   (AA, knowledgeCommons, HUV, FMW); `main` = staging, `release` = production, PR environments for feature branches.
+  Since 2026-12-23 production deploys `release` and staging deploys `main`. Working SOPs (environments, PR
+  lifecycle, fix-forward vs back-out, hotfix, seeding, staging refresh script) in
+  `docs/wip/environments-and-deploys.md`.
   Logged in SHARED_FEEDBACK. The two "Admin SPA build output committed" gotchas below are now out of date
   (Railway builds `public/admin/`; gitignored since PR #34): logged in SHARED_FEEDBACK for Karl to fix
 - **Site draft (new AA version, ACTIVE again per Karl 2026-12-22):** Karl is developing it on `feat/site-draft`,
