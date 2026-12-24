@@ -12,6 +12,7 @@ const host = vars.RAILWAY_PUBLIC_DOMAIN;
 if (!secret || !host || !host.includes('-pr-')) { console.log('missing secret or not a PR host:', host); process.exit(1); }
 const BASE = `https://${host}`;
 console.log('target:', BASE);
+const stamp = new Date().toISOString().slice(5, 16).replace('T', ' ');
 
 // A visible PNG: 160×48 green bar (so the embedded picture is easy to spot)
 function png(w, h, [r, g, b]) {
@@ -70,7 +71,7 @@ async function send(label, base, files) {
 await send('inbox', {
   recipient: 'hello@abundancearchitecture.world', to: ['hello@abundancearchitecture.world'],
   from: { address: 'sample.files@example.test', name: 'Sample Files Sender' },
-  subject: 'Sample: picture, PDF and notes attached',
+  subject: `Sample: picture, PDF and notes attached (${stamp})`,
   text: 'Hi, here is our logo bar, plus the PDF and my notes.',
   html: '<p>Hi,</p><p>Here is our logo bar, embedded in the message:</p><p><img src="cid:logobar@example.test" alt="green bar" width="160" height="48"></p><p>The PDF and my notes are attached.</p><p>Sam</p>',
 }, [
@@ -82,7 +83,7 @@ await send('inbox', {
 await send('unrouted', {
   recipient: 'files-test@abundancearchitecture.world', to: ['files-test@abundancearchitecture.world'],
   from: { address: 'sample.unrouted@example.test', name: 'Sample Unrouted' },
-  subject: 'Sample: invoice to an unknown address',
+  subject: `Sample: invoice to an unknown address (${stamp})`,
   text: 'Invoice attached (test).', html: null,
 }, [
   { filename: 'invoice.pdf', contentType: 'application/pdf', bytes: pdf },

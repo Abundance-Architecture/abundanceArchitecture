@@ -36,6 +36,11 @@ text (fixed: the list followed "has HTML", not the view shown). Everything else 
   download only). Same Spam rule
 - **Thumbnails:** show a thumbnail card per attachment instead of a text button (image thumbnails; PDF first page;
   an icon + type for others). Probably server-made thumbnails for images/PDFs, cached in storage
+- **Virus/malware scanning of attachments (future):** the AI filter judges context only, not file bytes. Options:
+  (1) rule checks with part 5: content vs extension mismatch, macro Office files (`.docm`/`.xlsm`), encrypted
+  archives, executables → held like Spam until released; (2) ClamAV as its own Railway service (~1–1.5 GB RAM,
+  ~$10–20/mo), scan on arrival, block infected; (3) paid scan API, or VirusTotal hash lookup only (never upload
+  private mail there: uploads are shared with its subscribers). Claude's recommendation: (1) in part 5, (2) after
 
 *Earlier (2026-12-22, evening):*
 
