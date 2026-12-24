@@ -7,8 +7,24 @@ porting guide current.*
 
 ## Resume here (updated 2026-12-23)
 
-**Part 4 (attachments + inline images) built on `feat/email-v2-part4`**, local checks pass (see Part 4). Next: PR
-into `main` → test on its PR environment → staging → production → deploy Worker v3 → real-mail test. Then part 5.
+**Part 4 (attachments + inline images) built on `feat/email-v2-part4`**, local checks pass (see Part 4).
+**PR #38** (into `main`) is open; its PR environment (`abundancearchitecture-abundancearchitecture-pr-38.up.railway.app`)
+deployed commit `c4518d5` and Karl is logged in. Claude posted 2 signed fixtures there (2026-12-23):
+"Sample: picture, PDF and notes attached" (Inbox, embedded green bar + PDF + "Café notes – Dec.txt") and
+"Sample: invoice to an unknown address" (Unrouted, invoice.pdf). All posts returned 200.
+
+**Next, in order:**
+1. ☐ Karl tests on the PR env: embedded picture shows without Load images; download both files (accented name);
+   Plain text lists the picture as a file; Mark as spam → downloads refused → Not spam → work; Unrouted invoice
+   downloads; Reply with 📎 Attach (chips, ✕, `.exe` refused) → redirect copy has the files; Compose with a file
+2. ☐ Any push to the branch redeploys the PR env and **wipes its files** (local disk). Re-post the fixtures with
+   `railway variables -e abundanceArchitecture-pr-38 -s abundanceArchitecture --json | node scripts/post-part4-fixtures.mjs`
+   (Git Bash; CLI linked with `railway link -p 319798ac-73b1-49c4-ac01-5616ef705d98 -e staging -s abundanceArchitecture`).
+   The secret is read from stdin, never printed
+3. ☐ Ask Karl, then merge #38 → staging; then a `main` → `release` PR (ask) → production
+4. ☐ THEN deploy Worker v3 (`cd worker && npx wrangler deploy`, may need Karl's `npx wrangler login`); real-mail test
+   from Gmail: a PDF + a pasted picture to `karl@`; reply with an attachment
+5. Then part 5 (AI spam screening)
 
 *Earlier (2026-12-22, evening):*
 
