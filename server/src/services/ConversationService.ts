@@ -8,6 +8,7 @@ import {
 import prisma from '../db';
 import * as EmailService from './EmailService';
 import * as SenderRuleService from './SenderRuleService';
+import * as AttachmentService from './AttachmentService';
 import { upsertPerson } from './PersonService';
 import { groupExists } from './GroupService';
 import { getSetting } from './SettingsService';
@@ -193,7 +194,10 @@ export async function getConversation(id: string, markRead = true) {
     include: {
       messages: {
         orderBy: { createdAt: 'asc' },
-        include: { outboundEmail: { select: { status: true, error: true } } },
+        include: {
+          outboundEmail: { select: { status: true, error: true } },
+          files: { select: AttachmentService.PUBLIC_SELECT, orderBy: { createdAt: 'asc' } },
+        },
       },
       group: { select: { id: true, name: true } },
       person: {
@@ -226,7 +230,7 @@ export async function messageHtml(messageId: string, opts: { images?: boolean; q
   const m = await prisma.message.findUnique({ where: { id: messageId }, select: { html: true } });
   if (!m) throw new ConversationError('Message not found', 404);
   if (!m.html?.trim()) throw new ConversationError('This message has no HTML version', 404);
-  return prepareInboundHtml(m.html, opts);
+  return prepareInboundHtml(m.html, { ...opts, inline: await AttachmentService.inlineImages(messageId) });
 }
 
 export async function setStatus(id: string, status: ConversationStatus) {
@@ -487,8 +491,10 @@ async function sendOutbound(opts: {
   quoted: Parameters<typeof renderReply>[0]['quoted'];
   inReplyTo?: string | null;
   references?: string | null;
+  attachmentIds?: string[];
 }) {
   const { to, cc, bcc } = opts.recipients;
+  const attached = await AttachmentService.filesForSend(opts.attachmentIds);
   const { html, text } = renderReply({ bodyHtml: opts.bodyHtml, signature: opts.mailbox.signature || null, quoted: opts.quoted });
   const headers: Record<string, string> = {};
   if (opts.inReplyTo) headers['In-Reply-To'] = opts.inReplyTo;
@@ -508,6 +514,7 @@ async function sendOutbound(opts: {
     replyTo: opts.mailbox.personal ? undefined : conversationReplyTo(opts.conversationId),
     headers: Object.keys(headers).length ? headers : undefined,
     conversationId: opts.conversationId,
+    attachments: attached.files.length ? attached.files : undefined,
   });
   if (outbound.status === 'FAILED' || outbound.status === 'SUPPRESSED') {
     throw new ConversationError(
@@ -518,7 +525,7 @@ async function sendOutbound(opts: {
     );
   }
 
-  return prisma.message.create({
+  const message = await prisma.message.create({
     data: {
       conversationId: opts.conversationId,
       direction: MessageDirection.OUTBOUND,
@@ -535,12 +542,15 @@ async function sendOutbound(opts: {
       outboundEmailId: outbound.id,
     },
   });
+  await AttachmentService.linkToMessage(attached.ids, message.id);
+  return message;
 }
 
 export interface ReplyInput extends RecipientsInput {
   html?: string;  // rich editor (preferred)
   body?: string;  // plain text
   close?: boolean;
+  attachmentIds?: string[]; // uploads from POST /api/inbox/uploads
 }
 
 const MAX_BODY_HTML = 200_000;
@@ -585,6 +595,7 @@ export async function reply(id: string, input: ReplyInput) {
     quoted: lastIn ? { fromName: lastIn.fromName, fromEmail: lastIn.fromEmail, date: lastIn.createdAt, text: lastIn.text } : null,
     inReplyTo: withIds.at(-1)?.messageIdHeader ?? null,
     references,
+    attachmentIds: input.attachmentIds,
   });
   await prisma.conversation.update({
     where: { id },
@@ -606,6 +617,7 @@ export interface ComposeInput extends RecipientsInput {
   body?: string;     // plain text
   from?: string;     // mailbox key; default mailbox when omitted
   groupId?: string;  // set when the recipients came from a Group
+  attachmentIds?: string[]; // uploads from POST /api/inbox/uploads
 }
 
 export async function compose(input: ComposeInput) {
@@ -632,7 +644,7 @@ export async function compose(input: ComposeInput) {
     },
   });
   try {
-    await sendOutbound({ conversationId: conv.id, mailbox, personId: person.id, recipients, subject, bodyHtml, quoted: null });
+    await sendOutbound({ conversationId: conv.id, mailbox, personId: person.id, recipients, subject, bodyHtml, quoted: null, attachmentIds: input.attachmentIds });
   } catch (err) {
     // Don't leave an empty thread behind when the first send fails
     await prisma.conversation.delete({ where: { id: conv.id } });

@@ -2,21 +2,28 @@
 // Admin Inbox: conversations (list/search/detail), reply, compose, status changes, sanitized message HTML.
 
 import { Router, Request, Response, NextFunction } from 'express';
+import multer from 'multer';
 import { ConversationStatus } from '@prisma/client';
 import { requireAdmin } from '../middleware/auth';
 import * as ConversationService from '../services/ConversationService';
 import { ConversationError, FOLDER_BY_FILTER, FolderFilter, StatusFilter } from '../services/ConversationService';
 import * as SenderRuleService from '../services/SenderRuleService';
+import * as AttachmentService from '../services/AttachmentService';
+import { AttachmentError } from '../services/AttachmentService';
+import { MAX_OUTBOUND_FILES, MAX_OUTBOUND_TOTAL_BYTES } from '../lib/email/attachments';
+import * as storage from '../lib/storage';
 
 const router = Router();
 router.use(requireAdmin);
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_OUTBOUND_TOTAL_BYTES, files: MAX_OUTBOUND_FILES } });
 
 type Handler<P> = (req: Request<P>, res: Response) => Promise<void>;
 
 function wrap<P = Record<string, string>>(fn: Handler<P>) {
   return (req: Request<P>, res: Response, next: NextFunction) => {
     fn(req, res).catch((err) => {
-      if (err instanceof ConversationError) {
+      if (err instanceof ConversationError || err instanceof AttachmentError) {
         res.status(err.status).json({ error: err.message });
         return;
       }
@@ -29,6 +36,7 @@ const FILTERS: StatusFilter[] = ['open', 'waiting', 'closed', 'all'];
 const STATUSES = Object.values(ConversationStatus) as string[];
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined);
+const ids = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
 
 router.get('/summary', wrap(async (req, res) => {
   res.json(await ConversationService.summary(str(req.query.mailbox)));
@@ -75,7 +83,7 @@ router.post('/conversations', wrap(async (req, res) => {
   // to/cc/bcc: arrays of addresses (or one comma-separated string)
   res.status(201).json(await ConversationService.compose({
     to: b.to, cc: b.cc, bcc: b.bcc, name: str(b.name), subject: str(b.subject), html: str(b.html), body: str(b.body),
-    from: str(b.from), groupId: str(b.groupId),
+    from: str(b.from), groupId: str(b.groupId), attachmentIds: ids(b.attachmentIds),
   }));
 }));
 
@@ -88,7 +96,56 @@ router.post('/conversations/:id/reply', wrap<{ id: string }>(async (req, res) =>
   const b = (req.body ?? {}) as Record<string, unknown>;
   res.json(await ConversationService.reply(req.params.id, {
     html: str(b.html), body: str(b.body), close: b.close === true, to: b.to, cc: b.cc, bcc: b.bcc,
+    attachmentIds: ids(b.attachmentIds),
   }));
+}));
+
+// ─── Files (email v2 part 4) ──────────────────────────────────────────────────
+
+// Compose/Reply: upload first (multipart "files"), then send with attachmentIds
+router.post('/uploads', (req: Request, res: Response, next: NextFunction) => {
+  upload.array('files')(req, res, (err: unknown) => {
+    if (err instanceof multer.MulterError) {
+      const msg = err.code === 'LIMIT_FILE_SIZE'
+        ? `Each file must be ${Math.round(MAX_OUTBOUND_TOTAL_BYTES / 1024 / 1024)} MB or smaller`
+        : err.code === 'LIMIT_FILE_COUNT' ? `Attach at most ${MAX_OUTBOUND_FILES} files` : err.message;
+      res.status(400).json({ error: msg });
+      return;
+    }
+    if (err) { next(err); return; }
+    const files = (req.files as Express.Multer.File[] | undefined) ?? [];
+    AttachmentService.uploadPending(files)
+      .then((saved) => { res.status(201).json(saved); })
+      .catch((e) => {
+        if (e instanceof AttachmentError) res.status(e.status).json({ error: e.message });
+        else next(e);
+      });
+  });
+});
+
+router.delete('/uploads/:id', wrap<{ id: string }>(async (req, res) => {
+  await AttachmentService.deletePending(req.params.id);
+  res.status(204).end();
+}));
+
+// Download: R2 gives a short-lived link ({ url }) the browser opens; local storage streams the bytes. Always
+// "save as" with a neutral type: a file from an email must never render on the admin's origin.
+router.get('/attachments/:id/download', wrap<{ id: string }>(async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const d = await AttachmentService.download(req.params.id);
+  if (d.kind === 'redirect') {
+    res.json({ url: d.url });
+    return;
+  }
+  res.set({
+    'Content-Type': 'application/octet-stream',
+    'Content-Length': String(d.size),
+    'Content-Disposition': storage.contentDisposition(d.filename),
+    'X-Content-Type-Options': 'nosniff',
+  });
+  storage.localReadStream(d.storageKey)
+    .on('error', () => { if (!res.headersSent) res.status(404).json({ error: 'File not found' }); else res.destroy(); })
+    .pipe(res);
 }));
 
 // A message's HTML, sanitized for a sandboxed frame. ?images=1 loads remote images; ?quoted=1 keeps the quoted history

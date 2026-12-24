@@ -78,7 +78,10 @@ const INBOUND_TAGS = [
 ];
 
 /** Received HTML as a safe document. Remote images load only with `images`; quoted history shows only with `quoted`. */
-export function prepareInboundHtml(raw: string, opts: { images?: boolean; quoted?: boolean } = {}): PreparedHtml {
+export function prepareInboundHtml(
+  raw: string,
+  opts: { images?: boolean; quoted?: boolean; /** cid (lowercase) → data: URI, from the message's files (part 4) */ inline?: Map<string, string> } = {},
+): PreparedHtml {
   let source = raw;
   let hasQuoted = false;
   const cut = source.search(QUOTE_START);
@@ -113,7 +116,12 @@ export function prepareInboundHtml(raw: string, opts: { images?: boolean; quoted
       a: (tagName, attribs) => ({ tagName, attribs: { ...attribs, target: '_blank', rel: 'noopener noreferrer' } }),
       img: (tagName, attribs) => {
         const src = attribs.src?.trim() ?? '';
-        // Relative or junk addresses (and cid: until part 4) can never load: drop the tag, no broken-image icon
+        // Embedded pictures (cid:) come from the message's own files: shown without "Load images" (no tracking)
+        if (/^cid:/i.test(src)) {
+          const data = opts.inline?.get(src.slice(4).replace(/^<|>$/g, '').toLowerCase());
+          return data ? { tagName, attribs: { ...attribs, src: data } } : { tagName: 'span', attribs: {} };
+        }
+        // Relative or junk addresses can never load: drop the tag, no broken-image icon
         if (!/^(https?:|data:image\/)/i.test(src)) return { tagName: 'span', attribs: {} };
         const remote = /^https?:/i.test(src);
         if (remote) remoteImages++;

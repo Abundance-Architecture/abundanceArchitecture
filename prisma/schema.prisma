@@ -215,12 +215,32 @@ model Message {
   references      String?
   outboundEmailId String?          @unique @map("outbound_email_id") // delivery status for OUTBOUND
   outboundEmail   OutboundEmail?   @relation(fields: [outboundEmailId], references: [id], onDelete: SetNull)
-  attachments     Json? // [{ filename, contentType, size }] — metadata only
+  attachments     Json? // [{ filename, contentType, size }]: metadata as received; files are in `files` (part 4)
   meta            Json? // channel extras, e.g. { phone } from the contact form
   createdAt       DateTime         @default(now()) @map("created_at")
+  files           Attachment[]
 
   @@index([conversationId, createdAt])
   @@map("message")
+}
+
+// A file on a message (email v2 part 4). Inbound: the Worker uploads each file after posting the message.
+// Outbound: uploaded from Compose/Reply first (messageId null = not sent yet; cleared after a day if never sent),
+// then linked to the message it went out with. Bytes live in object storage (lib/storage.ts) under storageKey.
+model Attachment {
+  id         String   @id @default(cuid())
+  messageId  String?  @map("message_id")
+  message    Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  filename   String
+  contentType String  @map("content_type")
+  size       Int
+  contentId  String?  @map("content_id") // inline images: referenced as cid:<contentId> in the HTML
+  inline     Boolean  @default(false)     // part of the HTML (not listed as a download)
+  storageKey String   @unique @map("storage_key")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  @@index([messageId])
+  @@map("attachment")
 }
 
 enum EmailKind {

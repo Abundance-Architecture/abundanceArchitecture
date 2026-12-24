@@ -6,9 +6,12 @@
 //   2. Parse it and POST the parsed JSON to APP_INBOUND_URL, signed with HMAC-SHA256 (INBOUND_WEBHOOK_SECRET).
 //      Every address on DOMAIN is posted: the app decides what each address is (mailbox → Inbox, anything
 //      else → Unrouted, blocked senders → Spam, dmarc@ → ignored)
+//   3. (v3, 2026-12) POST each attachment's bytes to APP_INBOUND_URL + "/attachment" for the message the app just
+//      stored; the app keeps them (R2 in production)
 //
 // Site-specific values live in wrangler.toml [vars], so the same code deploys for every FoA domain.
-// Deploy the app before this Worker: older apps reject nothing, but only v2 apps file unknown addresses.
+// Deploy the app before this Worker: older apps reject nothing, but only v2 apps file unknown addresses, and only
+// v3 apps answer with the messageId that file posts need.
 
 import PostalMime, { type Address, type Email } from 'postal-mime';
 
@@ -105,9 +108,14 @@ async function postToApp(message: ForwardableEmailMessage, raw: ArrayBuffer, env
     autoSubmitted: header(email, 'auto-submitted'),
     precedence: header(email, 'precedence'),
     autoReply: header(email, 'x-autoreply') ?? header(email, 'x-autorespond'),
-    attachments: email.attachments
-      .filter((a) => a.disposition !== 'inline' || !a.related)
-      .map((a) => ({ filename: a.filename, contentType: a.mimeType, size: byteLength(a.content) })),
+    // Every file, embedded pictures included (inline + contentId: shown inside the HTML, not as a download)
+    attachments: email.attachments.map((a) => ({
+      filename: a.filename,
+      contentType: a.mimeType,
+      size: byteLength(a.content),
+      contentId: cleanCid(a.contentId),
+      inline: isInline(a),
+    })),
     // Screening signals (v2): SPF/DKIM/DMARC verdicts Cloudflare adds, bulk-mail marker, link domains
     authResults: [...headers(email, 'authentication-results'), ...headers(email, 'arc-authentication-results')].slice(0, 5),
     listUnsubscribe: header(email, 'list-unsubscribe'),
@@ -118,6 +126,72 @@ async function postToApp(message: ForwardableEmailMessage, raw: ArrayBuffer, env
   if (!res.ok) {
     throw new Error(`app responded ${res.status}: ${(await res.text()).slice(0, 200)}`);
   }
+
+  // 3. The files, one POST each, once the app says which message they belong to (v3). Apps before v3 return no
+  //    messageId, so nothing is sent to them. A failed file is logged; the backup copy still has it
+  const result = await res.json().catch(() => null) as { messageId?: unknown } | null;
+  const messageId = typeof result?.messageId === 'string' ? result.messageId : null;
+  if (!messageId) return;
+  for (const a of email.attachments.slice(0, MAX_FILES)) {
+    const content = typeof a.content === 'string' ? new TextEncoder().encode(a.content) : new Uint8Array(a.content);
+    if (content.byteLength > MAX_FILE_BYTES) {
+      console.warn(`skipped ${a.filename ?? 'file'} (${content.byteLength} bytes) for ${message.to}`);
+      continue;
+    }
+    const meta = { messageId, filename: a.filename, contentType: a.mimeType, contentId: cleanCid(a.contentId), inline: isInline(a) };
+    try {
+      const r = await postFile(`${env.APP_INBOUND_URL}/attachment`, meta, content, env);
+      if (!r.ok) console.error(`file post failed (${r.status}) for ${message.to}: ${(await r.text()).slice(0, 200)}`);
+    } catch (err) {
+      console.error(`file post failed for ${message.to}:`, err instanceof Error ? err.message : err);
+    }
+  }
+}
+
+const MAX_FILES = 40;                     // Workers allow 50 subrequests per message (forward + POST + alert count)
+const MAX_FILE_BYTES = 25 * 1024 * 1024;  // the app's limit; Email Routing caps whole messages at 25 MiB anyway
+
+function cleanCid(cid: string | undefined): string | null {
+  const c = (cid ?? '').trim().replace(/^<|>$/g, '');
+  return c || null;
+}
+
+function isInline(a: Email['attachments'][number]): boolean {
+  return a.disposition === 'inline' && !!cleanCid(a.contentId);
+}
+
+function base64url(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** One file's raw bytes, signed over `${timestamp}.${meta}.` + bytes (routes/inbound.ts inboundAttachmentHandler) */
+async function postFile(url: string, details: unknown, content: Uint8Array, env: Env): Promise<Response> {
+  const meta = base64url(JSON.stringify(details));
+  const timestamp = Math.floor(Date.now() / 1000).toString();
+  const signature = await signBytes(env.INBOUND_WEBHOOK_SECRET, `${timestamp}.${meta}.`, content);
+  return fetch(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/octet-stream',
+      'x-aa-timestamp': timestamp,
+      'x-aa-signature': `sha256=${signature}`,
+      'x-aa-attachment': meta,
+    },
+    body: content,
+  });
+}
+
+async function signBytes(secret: string, prefix: string, content: Uint8Array): Promise<string> {
+  const head = new TextEncoder().encode(prefix);
+  const message = new Uint8Array(head.byteLength + content.byteLength);
+  message.set(head, 0);
+  message.set(content, head.byteLength);
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = await crypto.subtle.sign('HMAC', key, message);
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export default {
