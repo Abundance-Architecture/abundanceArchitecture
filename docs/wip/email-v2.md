@@ -19,6 +19,7 @@ Karl's notes for later (below) are kept and **not scheduled**: don't start them 
 1. ☐ A week of log only (until about 2026-12-31): Karl watches the amber flags and filter notes on real new
    threads; marks mistakes with Not spam / Mark as spam (each one is stored in `spam_label`)
 2. ☐ Review together: any wrong "would move" verdicts → adjust the threshold or the prompt; then Karl sets **On**
+2b. ☐ Deliverability (started 2026-12-25): Karl picks the next steps from "Deliverability check" below
 3. Later (not scheduled): the Health panel (§6), prompt examples from labels (with an eval), DMARC Management
    (Karl, Cloudflare dashboard), attachment preview/thumbnails/virus scanning and embedded pictures in compose
    (Karl's notes below), Resend per-recipient delivery question
@@ -96,6 +97,25 @@ and embedded pictures were never sent to the app and won't be fetched (the backu
   for a normal mail app (needs a mail server or a hosted mailbox, which the current Worker + Resend setup doesn't
   have); (3) keep using Gmail for reading and reply from it as `karl@` (Gmail "Send mail as" through Resend SMTP),
   which bypasses the admin Inbox's thread. Claude's first lean: (1), since the Inbox stays the one record
+
+**Deliverability check (2026-12-25), in progress: "is AA mail marked as spam?"** Karl sent a test from `karl@`
+to mail-tester.com (report: 6.6/10). Findings:
+- SPF, DKIM (signed by `abundancearchitecture.world`, aligned) and DMARC (`p=none`) all **pass**; rDNS fine; no
+  blocklists that matter (Hostkarma "yellow" = Amazon SES's shared IP, normal); no broken links
+- SpamAssassin **+3.4** (spam at 5; the PDF shows the signs reversed). 3.5 of it is the `.world` TLD alone
+  (`FROM_SUSPICIOUS_NTLD_FP` 2.0, `PDS_OTHER_BAD_TLD` 1.0, `FROM_SUSPICIOUS_NTLD` 0.5): not fixable short of another
+  domain; SpamAssassin-style filters only, not Gmail/Outlook/Yahoo, which go by reputation
+- Minor: no List-Unsubscribe on a personal email (fine; the newsletter already sends List-Unsubscribe + one-click);
+  Resend's DKIM key is 1024-bit (OK, 2048 nicer, low priority); one-line test = thin text
+- Mail-tester checks setup, not inbox placement. **Claude's recommended next steps (Karl to decide):**
+  1. Seed test: send to Karl's own Gmail, Outlook.com, Yahoo, iCloud; note the folder; Gmail "Show original"
+  2. Google Postmaster Tools for the domain (one DNS TXT; data once ~100+/day reach Gmail)
+  3. Cloudflare DMARC Management (free) to read the aggregate reports (today they arrive at `dmarc@`; the app
+     ignores them on purpose and only their raw copies reach Gmail as zipped XML); after a few clean weeks
+     move DMARC to `p=quarantine`
+  4. Re-run mail-tester with the first real newsletter draft; optionally one paid inbox-placement test
+     (GlockApps / Mailreach) before the first issue
+- Karl hadn't yet chosen between "add to notes for later" and "set up Postmaster + DMARC now" (2026-12-25)
 
 *Earlier (2026-12-22, evening):*
 
